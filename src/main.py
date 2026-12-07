@@ -1,12 +1,13 @@
-# 업무 브리핑 v2 데스크톱 위젯 진입점
+# 업무 브리핑(BC 브리핑) 데스크톱 위젯 진입점
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
 import traceback
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 # 프로젝트 루트를 sys.path에 추가
@@ -15,7 +16,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import (
-    QAbstractNativeEventFilter,
     QFile,
     QIODevice,
     QObject,
@@ -40,6 +40,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QMenu,
@@ -50,7 +51,18 @@ from PySide6.QtWidgets import (
 )
 
 from src.briefing_server import ensure_briefing_server
-from src.config import get_app_data_dir, load_config, save_config
+from src.config import (
+    DEFAULT_CALENDAR_ID,
+    DEFAULT_TASKLIST_ID,
+    get_app_data_dir,
+    load_config,
+    save_config,
+)
+from src.integrations import (
+    export_backup_bundle,
+    format_backup_summary_txt,
+    restore_local_backup,
+)
 
 
 MODE_SIZES = {
@@ -58,14 +70,6 @@ MODE_SIZES = {
     "quick": (520, 600),
     "full": (820, 760),
 }
-
-HOTKEY_ID = 1001
-WM_HOTKEY = 0x0312
-MOD_ALT = 0x0001
-MOD_CONTROL = 0x0002
-MOD_SHIFT = 0x0004
-MOD_NOREPEAT = 0x4000
-VK_Q = 0x51
 
 _DATE_HINT_RE = re.compile(
     r"(오늘|내일|모레|글피|이번\s*주|다음\s*주|담주|[월화수목금토일](?:요일|욜)|"
@@ -101,11 +105,27 @@ def _make_tray_icon() -> QIcon:
     p.setPen(QColor("#ffffff"))
     font = p.font()
     font.setBold(True)
-    font.setPointSize(24)
-    p.setFont(font)
     font.setPointSize(20)
     p.setFont(font)
     p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "BC")
+    p.end()
+    return QIcon(pix)
+
+
+def _make_popup_icon() -> QIcon:
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor("#ffffff"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(2, 2, 28, 28)
+    p.setPen(QColor("#1d4ed8"))
+    font = p.font()
+    font.setBold(True)
+    font.setPointSize(13)
+    p.setFont(font)
+    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "✦")
     p.end()
     return QIcon(pix)
 
@@ -129,28 +149,6 @@ def _inject_qwebchannel_script(view: QWebEngineView) -> None:
     view.page().scripts().insert(script)
 
 
-def _send_ctrl_c_windows() -> None:
-    if sys.platform != "win32":
-        return
-    try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-        KEYEVENTF_KEYUP = 0x0002
-        VK_CONTROL = 0x11
-        VK_MENU = 0x12
-        VK_SHIFT = 0x10
-        VK_C = 0x43
-        user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
-        user32.keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0)
-        user32.keybd_event(VK_CONTROL, 0, 0, 0)
-        user32.keybd_event(VK_C, 0, 0, 0)
-        user32.keybd_event(VK_C, 0, KEYEVENTF_KEYUP, 0)
-        user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
-    except Exception:
-        pass
-
-
 class _ExternalLinkPage(QWebEnginePage):
     """위젯 내부의 외부 URL(http/https) 클릭 시 기본 브라우저로 열도록 처리."""
 
@@ -161,33 +159,13 @@ class _ExternalLinkPage(QWebEnginePage):
         return super().acceptNavigationRequest(url, nav_type, is_main_frame)
 
     def createWindow(self, win_type):  # type: ignore[override]
-        # target="_blank" 링크 클릭 시 외부 브라우저로 바로 열기 위한 임시 페이지
         temp = _ExternalLinkPage(self.profile(), self)
         temp.urlChanged.connect(lambda u: (QDesktopServices.openUrl(u), temp.deleteLater()))
         return temp
 
 
-def _make_popup_icon() -> QIcon:
-    pix = QPixmap(32, 32)
-    pix.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    # 밝은 원형 배지 + 반짝이/캘린더 심볼
-    p.setBrush(QColor("#ffffff"))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawEllipse(2, 2, 28, 28)
-    p.setPen(QColor("#1d4ed8"))
-    font = p.font()
-    font.setBold(True)
-    font.setPointSize(13)
-    p.setFont(font)
-    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "✦")
-    p.end()
-    return QIcon(pix)
-
-
 class FloatingClipPopup(QWidget):
-    """업무 텍스트 복사 시 마우스 커서 옆에 눈에 띄게 뜨는 주력 기능 플로팅 버튼."""
+    """업무 공지 복사 시 마우스 커서 옆에 눈에 띄게 뜨는 플로팅 버튼."""
 
     def __init__(self, on_click_callback) -> None:
         super().__init__(
@@ -269,30 +247,6 @@ class FloatingClipPopup(QWidget):
             self._on_click(self._pending_text)
 
 
-class _WinHotkeyFilter(QAbstractNativeEventFilter):
-    """Windows 전역 단축키(WM_HOTKEY) 수신 필터."""
-
-    def __init__(self, on_trigger) -> None:
-        super().__init__()
-        self._on_trigger = on_trigger
-
-    def nativeEventFilter(self, eventType, message):  # type: ignore[override]
-        if sys.platform != "win32":
-            return False, 0
-        try:
-            if eventType in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
-                import ctypes
-                from ctypes import wintypes
-
-                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
-                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
-                    self._on_trigger()
-                    return True, 0
-        except Exception:
-            pass
-        return False, 0
-
-
 class DesktopBridge(QObject):
     """HTML UI와 PySide6 데스크톱 창을 연결하는 브리지."""
 
@@ -330,6 +284,18 @@ class DesktopBridge(QObject):
         self._win.send_clipboard_to_ui()
 
     @Slot()
+    def saveBackupWithDialog(self) -> None:
+        self._win.save_backup_dialog()
+
+    @Slot()
+    def restoreBackupWithDialog(self) -> None:
+        self._win.restore_backup_dialog()
+
+    @Slot()
+    def reloadPage(self) -> None:
+        self._win.web.reload()
+
+    @Slot()
     def hideToTray(self) -> None:
         self._win.hide()
 
@@ -354,12 +320,9 @@ class BriefingWidgetWindow(QWidget):
         self._opacity_hover = float(w_cfg.get("opacity_hover", 1.0))
         self._clip_popup_enabled = bool(w_cfg.get("clip_popup_enabled", True))
         self.current_mode = "bar"
-        self.hotkey_label = "Alt+Shift+Q"
 
-        # Ctrl+C 두 번 따닥 & 미니 팝업 상태
         self._last_clip_text = ""
         self._last_clip_ts = 0.0
-        self._suppress_clip_until = 0.0
         self._clip_popup = FloatingClipPopup(self.send_text_to_ui)
 
         self._save_pos_timer = QTimer(self)
@@ -398,6 +361,65 @@ class BriefingWidgetWindow(QWidget):
         if cb is not None:
             cb.dataChanged.connect(self._on_clipboard_changed)
 
+    def save_backup_dialog(self) -> None:
+        """윈도우 저장 창으로 JSON 백업 + 읽기용 요약 TXT를 함께 저장하고 폴더 열기."""
+        default_dir = Path.home() / "Documents"
+        if not default_dir.exists():
+            default_dir = Path.home()
+        default_name = f"BC_브리핑_백업_{date.today().strftime('%Y%m%d')}.json"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "BC 브리핑 백업 저장",
+            str(default_dir / default_name),
+            "JSON 백업 파일 (*.json)",
+        )
+        if not file_path:
+            return
+        try:
+            cfg = load_config()
+            cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
+            tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
+            bundle = export_backup_bundle(cal_id, tasklist_id)
+            p = Path(file_path)
+            if p.suffix.lower() != ".json":
+                p = p.with_suffix(".json")
+            p.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # 일반 사용자가 메모장으로 바로 열어볼 수 있는 요약 TXT도 나란히 저장
+            txt_path = p.with_name(p.stem + "_요약.txt")
+            txt_path.write_text(format_backup_summary_txt(bundle), encoding="utf-8")
+
+            if sys.platform == "win32":
+                os.startfile(str(p.parent))  # type: ignore[attr-defined]
+            msg = f"백업 완료: {p.name} (+ 요약.txt)"
+            self.web.page().runJavaScript(f"if (window.showToast) window.showToast({json.dumps(msg)});")
+        except Exception as e:
+            err = f"백업 저장 실패: {e}"
+            self.web.page().runJavaScript(f"if (window.showErr) window.showErr({json.dumps(err)});")
+
+    def restore_backup_dialog(self) -> None:
+        default_dir = Path.home() / "Documents"
+        if not default_dir.exists():
+            default_dir = Path.home()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "BC 브리핑 백업 복원",
+            str(default_dir),
+            "JSON 백업 파일 (*.json)",
+        )
+        if not file_path:
+            return
+        try:
+            payload = json.loads(Path(file_path).read_text(encoding="utf-8"))
+            counts = restore_local_backup(payload)
+            msg = f"복원 완료 (메모 {counts['notes']}건 · 기록 {counts['history']}건)"
+            self.web.page().runJavaScript(
+                f"if (window.loadAll) window.loadAll(); if (window.showToast) window.showToast({json.dumps(msg)});"
+            )
+        except Exception as e:
+            err = f"백업 복원 실패: {e}"
+            self.web.page().runJavaScript(f"if (window.showErr) window.showErr({json.dumps(err)});")
+
     def set_clip_popup_enabled(self, enabled: bool) -> None:
         self._clip_popup_enabled = bool(enabled)
         if not self._clip_popup_enabled:
@@ -405,8 +427,6 @@ class BriefingWidgetWindow(QWidget):
 
     def _on_clipboard_changed(self) -> None:
         now = time.monotonic()
-        if now < self._suppress_clip_until:
-            return
         cb = QApplication.clipboard()
         if cb is None:
             return
@@ -414,7 +434,6 @@ class BriefingWidgetWindow(QWidget):
         if not text:
             return
 
-        # 위젯 창 안에서 직접 복사한 경우는 팝업을 띄우지 않음
         if self.isActiveWindow():
             self._last_clip_text = text
             self._last_clip_ts = now
@@ -430,7 +449,7 @@ class BriefingWidgetWindow(QWidget):
         self._last_clip_text = text
         self._last_clip_ts = now
 
-        # 2) 업무 메시지처럼 보이면 마우스 옆에 [✨ 업무로 정리] 미니 버튼 잠깐 표시
+        # 2) 날짜/시간 + 업무 키워드가 함께 있는 공지·일정일 때만 마우스 옆 플로팅 버튼 표시
         if self._clip_popup_enabled and _looks_like_work_text(text):
             self._clip_popup.popup_near_cursor(text)
 
@@ -445,7 +464,7 @@ class BriefingWidgetWindow(QWidget):
             lambda: self.web.page().runJavaScript("setMode(MODE === 'bar' ? 'quick' : 'bar');")
         )
 
-        act_popup = QAction("복사 시 [✨ 업무로 정리] 팝업 켜기", menu)
+        act_popup = QAction("복사 시 [스마트 일정 정리] 팝업 켜기", menu)
         act_popup.setCheckable(True)
         act_popup.setChecked(self._clip_popup_enabled)
         def _toggle_popup(checked: bool) -> None:
@@ -472,12 +491,6 @@ class BriefingWidgetWindow(QWidget):
         menu.addSeparator()
         menu.addAction(act_quit)
         menu.exec(self.web.mapToGlobal(pos))
-
-    def trigger_hotkey_capture(self) -> None:
-        self._suppress_clip_until = time.monotonic() + 0.5
-        self._clip_popup.hide()
-        _send_ctrl_c_windows()
-        QTimer.singleShot(180, self.send_clipboard_to_ui)
 
     def send_clipboard_to_ui(self) -> None:
         cb = QApplication.clipboard()
@@ -571,32 +584,6 @@ class BriefingWidgetWindow(QWidget):
         save_config(self._config)
 
 
-def _register_windows_hotkey(app: QApplication, win: BriefingWidgetWindow) -> _WinHotkeyFilter | None:
-    if sys.platform != "win32":
-        return None
-    try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-        registered = False
-        if user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_Q):
-            win.hotkey_label = "Alt+Shift+Q"
-            registered = True
-        elif user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_Q):
-            win.hotkey_label = "Ctrl+Shift+Q"
-            registered = True
-
-        if not registered:
-            return None
-
-        flt = _WinHotkeyFilter(win.trigger_hotkey_capture)
-        app.installNativeEventFilter(flt)
-        app.aboutToQuit.connect(lambda: user32.UnregisterHotKey(None, HOTKEY_ID))
-        return flt
-    except Exception:
-        return None
-
-
 def _report_fatal_error(exc: BaseException) -> None:
     tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     log_path = get_app_data_dir() / "error.log"
@@ -624,7 +611,6 @@ def main() -> None:
 
     url = ensure_briefing_server()
     win = BriefingWidgetWindow(url)
-    hotkey_filter = _register_windows_hotkey(app, win)
     win.show()
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
@@ -652,7 +638,6 @@ def main() -> None:
     tray.activated.connect(lambda r: (win.show(), win.raise_()) if r == QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()
 
-    app._hotkey_filter = hotkey_filter  # type: ignore[attr-defined]
     sys.exit(app.exec())
 
 

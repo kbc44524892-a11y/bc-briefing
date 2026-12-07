@@ -18,6 +18,7 @@ from src.config import (
     DEFAULT_TASKLIST_ID,
     APP_VERSION,
     get_app_data_dir,
+    get_effective_version,
     get_credentials_path,
     get_db_path,
     get_token_path,
@@ -64,7 +65,7 @@ def export_backup_bundle(calendar_id: str = DEFAULT_CALENDAR_ID, tasklist_id: st
         local_db = _read_db()
     bundle: dict[str, Any] = {
         "app": "BC 브리핑",
-        "version": APP_VERSION,
+        "version": get_effective_version(),
         "exported_at": datetime.now(KST).isoformat(),
         "notes": local_db.get("notes", []),
         "history": local_db.get("history", []),
@@ -88,6 +89,68 @@ def export_backup_bundle(calendar_id: str = DEFAULT_CALENDAR_ID, tasklist_id: st
     except Exception:
         pass
     return bundle
+
+
+def format_backup_summary_txt(bundle: dict[str, Any]) -> str:
+    """일반 사용자가 메모장으로 바로 열어볼 수 있는 읽기용 백업 요약 TXT 생성."""
+    lines: list[str] = []
+    exported = str(bundle.get("exported_at") or "")[:19].replace("T", " ")
+    ver = str(bundle.get("version") or get_effective_version())
+    lines.append(f"========================================")
+    lines.append(f"  BC 브리핑 백업 요약 (v{ver})")
+    lines.append(f"  저장 시각: {exported}")
+    lines.append(f"========================================")
+    lines.append("")
+
+    snap = bundle.get("google_snapshot") or {}
+    events = snap.get("events") or []
+    tasks = snap.get("tasks") or []
+    notes = bundle.get("notes") or []
+    history = bundle.get("history") or []
+
+    lines.append(f"[1] 구글 캘린더 일정 ({len(events)}건)")
+    if events:
+        for ev in events:
+            st = ev.get("start") or {}
+            dt = str(st.get("date") or st.get("dateTime") or "")[:16].replace("T", " ")
+            summary = str(ev.get("summary") or "(제목 없음)")
+            lines.append(f"  - {dt} | {summary}")
+    else:
+        lines.append("  (연결된 일정 없음)")
+    lines.append("")
+
+    lines.append(f"[2] Google Tasks 할 일 ({len(tasks)}건)")
+    if tasks:
+        for t in tasks:
+            title = str(t.get("content") or t.get("title") or "(제목 없음)")
+            lines.append(f"  - [ ] {title}")
+    else:
+        lines.append("  (미완료 할 일 없음)")
+    lines.append("")
+
+    open_notes = [n for n in notes if n.get("status") == "open"]
+    lines.append(f"[3] 미처리 즉석 메모 ({len(open_notes)}건 / 전체 {len(notes)}건)")
+    if open_notes:
+        for n in open_notes:
+            lines.append(f"  - {str(n.get('text') or '').strip()}")
+    else:
+        lines.append("  (없음)")
+    lines.append("")
+
+    lines.append(f"[4] 최근 처리 기록 (최근 {min(30, len(history))}건 / 전체 {len(history)}건)")
+    if history:
+        for h in history[:30]:
+            d = str(h.get("date") or "")
+            k = str(h.get("kind") or "")
+            t = str(h.get("title") or "")
+            det = str(h.get("detail") or "").replace("\n", " ").strip()
+            suffix = f" — {det[:80]}" if det else ""
+            lines.append(f"  - [{d}] ({k}) {t}{suffix}")
+    else:
+        lines.append("  (기록 없음)")
+    lines.append("")
+    lines.append("※ 이 파일은 읽기용 요약본입니다. 복원할 때는 같은 폴더의 .json 파일을 선택하세요.")
+    return "\n".join(lines) + "\n"
 
 
 def restore_local_backup(payload: dict[str, Any]) -> dict[str, int]:
@@ -540,6 +603,10 @@ class GoogleCalendarClient:
                 en += "+09:00"
             body["start"] = {"dateTime": st, "timeZone": "Asia/Seoul"}
             body["end"] = {"dateTime": en, "timeZone": "Asia/Seoul"}
+
+        rec = inp.get("recurrence")
+        if isinstance(rec, list) and rec:
+            body["recurrence"] = [str(r) for r in rec if str(r).strip()]
 
         rems = inp.get("overrideReminders")
         if isinstance(rems, list) and rems:

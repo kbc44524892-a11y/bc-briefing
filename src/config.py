@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 APP_AUTHOR = "김병철"
-# GitHub Releases 자동 업데이트용 저장소 (예: "username/bc-briefing", 비어 있으면 체크 생략)
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 
 APP_DIR_NAME = "업무브리핑"
@@ -61,6 +60,26 @@ def get_app_data_dir() -> Path:
     return d
 
 
+def get_hotpatch_dir() -> Path:
+    """초경량 핫패치(UI 등)가 저장되는 로컬 폴더."""
+    d = get_app_data_dir() / "hotpatch"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_effective_version() -> str:
+    """핫패치가 적용되어 있으면 핫패치 버전을, 아니면 앱 기본 버전을 반환."""
+    ver_file = get_hotpatch_dir() / "version.txt"
+    if ver_file.exists():
+        try:
+            v = ver_file.read_text(encoding="utf-8").strip()
+            if v:
+                return v
+        except Exception:
+            pass
+    return APP_VERSION
+
+
 def get_config_path() -> Path:
     return get_app_data_dir() / "config_v2.json"
 
@@ -82,7 +101,6 @@ def get_token_path() -> Path:
 
 def get_db_path() -> Path:
     return get_app_data_dir() / "briefing_db.json"
-
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

@@ -15,13 +15,14 @@ from urllib.parse import urlparse
 from src.config import (
     APP_AUTHOR,
     APP_NAME,
-    APP_VERSION,
     DEFAULT_CALENDAR_ID,
-    GITHUB_REPO,
-    get_bundle_dir,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_TASKLIST_ID,
+    GITHUB_REPO,
     get_app_data_dir,
+    get_bundle_dir,
+    get_effective_version,
+    get_hotpatch_dir,
     load_config,
     save_config,
 )
@@ -38,12 +39,16 @@ from src.integrations import (
     get_connection_status,
     restore_local_backup,
 )
-from src.updater import check_for_update, download_and_launch_installer
+from src.updater import apply_hotpatch, check_for_update, download_and_launch_installer
 
 BRIEFING_PORT = 18766
 _SERVER_LOCK = threading.Lock()
 _SERVER_INSTANCE: ThreadingHTTPServer | None = None
-_UI_PATH = get_bundle_dir() / "src" / "briefing_ui.html"
+def _resolve_ui_path() -> Path:
+    hp = get_hotpatch_dir() / "briefing_ui.html"
+    if hp.exists():
+        return hp
+    return get_bundle_dir() / "src" / "briefing_ui.html"
 
 
 def _open_folder(path: Path) -> None:
@@ -87,8 +92,9 @@ class BriefingHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            if _UI_PATH.exists():
-                self._send_html(_UI_PATH.read_text(encoding="utf-8"))
+            ui_path = _resolve_ui_path()
+            if ui_path.exists():
+                self._send_html(ui_path.read_text(encoding="utf-8"))
             else:
                 self._send_html("<h1>briefing_ui.html not found</h1>", code=404)
             return
@@ -113,7 +119,7 @@ class BriefingHandler(BaseHTTPRequestHandler):
                         "onboarding_dismissed": bool(w_cfg.get("onboarding_dismissed", False)),
                         "github_repo": cfg.get("update", {}).get("github_repo") or GITHUB_REPO,
                         "app_name": APP_NAME,
-                        "app_version": APP_VERSION,
+                        "app_version": get_effective_version(),
                         "app_author": APP_AUTHOR,
                     },
                     "status": get_connection_status(),
@@ -159,10 +165,16 @@ class BriefingHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/update/install":
-                res = download_and_launch_installer(
-                    str(body.get("download_url") or ""),
-                    str(body.get("asset_name") or "BC_Briefing_Setup.exe"),
-                )
+                if body.get("mode") == "hotpatch" and body.get("patch_url"):
+                    res = apply_hotpatch(
+                        str(body.get("patch_url") or ""),
+                        str(body.get("latest_version") or ""),
+                    )
+                else:
+                    res = download_and_launch_installer(
+                        str(body.get("download_url") or ""),
+                        str(body.get("asset_name") or "BC_Briefing_Setup.exe"),
+                    )
                 self._send_json(res)
                 return
 

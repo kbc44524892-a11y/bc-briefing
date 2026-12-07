@@ -480,9 +480,26 @@ body.mode-quick .full-only { display: none; }
 }
 .shell.drag-over .drop-overlay { display: flex; }
 
-/* 일정 행 마우스 호버 상세 미리보기 + 클릭 링크 */
+/* 일정 행 클릭형 상세 버튼 및 카드 (호버 흔들림 제거) */
 .row { position: relative; }
-.hover-preview {
+.det-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #c9ddf2;
+  background: #f1f7fd;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.det-pill:hover { background: var(--accent-soft); border-color: var(--accent); }
+.det-pill.open { background: var(--accent); border-color: var(--accent); color: #fff; }
+.detail-card {
   display: none;
   margin-top: 6px;
   padding: 8px 10px;
@@ -497,11 +514,117 @@ body.mode-quick .full-only { display: none; }
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
-.row.has-detail:hover .hover-preview { display: block; }
-.hover-preview a, .note-body a, .mi .mt a {
+.detail-card.show { display: block; }
+.detail-card a, .note-body a, .mi .mt a {
   color: var(--accent);
   text-decoration: underline;
   word-break: break-all;
+}
+.rchip {
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+/* 4탭 도움말 모달 */
+.help-modal {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 23, 42, 0.42);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.help-modal.show { display: flex; }
+.help-dialog {
+  width: 100%;
+  max-width: 540px;
+  max-height: 90%;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+.help-head strong { font-size: 13.5px; color: var(--fg); }
+.help-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  overflow-x: auto;
+}
+.help-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px 8px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.help-tab:hover { color: var(--fg); }
+.help-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.help-body {
+  padding: 13px 15px 16px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg);
+}
+.help-pane { display: none; }
+.help-pane.active { display: block; }
+.help-pane h3 { font-size: 12.5px; margin: 10px 0 4px; color: var(--accent); }
+.help-pane h3:first-child { margin-top: 0; }
+.help-pane ul { margin: 4px 0 8px; padding-left: 18px; }
+.help-pane li { margin-bottom: 4px; }
+.ex-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.ex-chip {
+  border: 1px solid #c9ddf2;
+  background: #f1f7fd;
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ex-chip:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.help-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.help-slot {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .cfg-check {
   display: flex; align-items: center; gap: 6px;
@@ -537,14 +660,14 @@ body.mode-quick .full-only { display: none; }
   <div class="topbar">
     <div class="grip" id="drag-grip" title="끌어서 이동">⋮⋮</div>
     <div class="quick-box">
-      <input type="text" id="note-input" autocomplete="off" placeholder="한 줄 입력 · 예: 내일 3시 총장보고">
+      <input type="text" id="note-input" autocomplete="off" placeholder="한 줄 입력 · 예: 내일 3시 보고 / 매주 월 10시 회의">
       <span class="parse-pill" id="parse-pill"></span>
       <button class="tbtn primary" id="note-add" type="button" title="Enter: 메모 추가 / Ctrl+Enter: 바로 등록">등록</button>
     </div>
     <button class="tbtn" id="briefing-toggle" type="button" title="브리핑 펼치기/접기">
       브리핑 <span class="badge" id="top-badge">0</span>
     </button>
-    <button class="tbtn icon" id="clip-extract-btn" type="button" title="복사한 글 자동 일정 추출 (블록 선택 후 Alt+Shift+Q)">✨</button>
+    <button class="tbtn icon" id="clip-extract-btn" type="button" title="복사한 글 자동 일정 추출 (Ctrl+C 두 번 또는 드래그)">✨</button>
     <button class="tbtn icon" id="opacity-toggle" type="button" title="투명도 조절">◐</button>
     <button class="tbtn icon close-btn" id="quit-btn" type="button" title="위젯 종료 (숨기기는 우클릭)">×</button>
   </div>
@@ -567,6 +690,7 @@ body.mode-quick .full-only { display: none; }
         <button class="tbtn update-btn" id="update-btn" type="button" title="새 버전 다운로드 및 설치">⬆ 업데이트</button>
         <button class="tbtn" id="expand-toggle" type="button">더 자세히 ⤢</button>
         <button class="tbtn icon" id="refresh-btn" type="button" title="새로고침">↻</button>
+        <button class="tbtn icon" id="help-toggle" type="button" title="사용법 및 가이드">?</button>
         <button class="tbtn icon" id="cfg-toggle" type="button" title="연결 설정">⚙</button>
         <button class="tbtn icon" id="collapse-btn" type="button" title="바 모드로 접기">▲</button>
       </div>
@@ -602,14 +726,14 @@ body.mode-quick .full-only { display: none; }
           <button class="btn ghost" id="cfg-close-btn" type="button">닫기</button>
         </div>
         <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted);">
-          <span>일정·할 일은 구글에 실시간 저장 · 필요 시 파일 백업/복원</span>
+          <span>백업 저장 시 복원용 JSON + 읽기용 요약 TXT를 함께 저장</span>
           <span style="display:flex;gap:8px;">
             <button class="lnk" id="cfg-backup-btn" type="button">백업 저장</button>
             <button class="lnk" id="cfg-restore-btn" type="button">백업 복원</button>
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.2.0</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.3.0</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -629,6 +753,80 @@ body.mode-quick .full-only { display: none; }
           <div id="hist-list"></div>
         </div>
       </section>
+    </div>
+  </div>
+  <!-- 4탭 사용법 도움말 모달 -->
+  <div class="help-modal" id="help-modal" aria-hidden="true">
+    <div class="help-dialog" role="dialog" aria-label="BC 브리핑 도움말">
+      <div class="help-head">
+        <strong>BC 브리핑 사용 가이드</strong>
+        <button class="tbtn icon" id="help-close-btn" type="button" title="닫기">×</button>
+      </div>
+      <div class="help-tabs" id="help-tabs">
+        <button class="help-tab active" type="button" data-htab="input">한 줄 &amp; 반복</button>
+        <button class="help-tab" type="button" data-htab="capture">공지·카톡 정리</button>
+        <button class="help-tab" type="button" data-htab="briefing">브리핑 &amp; 기록</button>
+        <button class="help-tab" type="button" data-htab="agent">백업 · API · AI</button>
+      </div>
+      <div class="help-body">
+        <div class="help-pane active" data-hpane="input">
+          <h3>한 줄로 빠르게 입력하기</h3>
+          <ul>
+            <li><b>Enter</b>: 즉석 메모에 담아 날짜·시간 확인 후 등록</li>
+            <li><b>Ctrl+Enter</b>: 날짜가 있으면 캘린더, 없으면 할 일(Tasks)로 즉시 등록</li>
+            <li>주말 날짜는 실수 방지를 위해 <b>직전 근무일</b> 등록 버튼도 함께 제안합니다.</li>
+          </ul>
+          <h3>반복 일정 자동 인식 (클릭해서 바로 써보기)</h3>
+          <div class="ex-chips">
+            <button class="ex-chip" type="button" data-ex="내일 3시 총장보고">내일 3시 총장보고</button>
+            <button class="ex-chip" type="button" data-ex="매주 월 10시 주간회의">매주 월 10시 주간회의</button>
+            <button class="ex-chip" type="button" data-ex="평일 9시 메일 확인">평일 9시 메일 확인</button>
+            <button class="ex-chip" type="button" data-ex="격주 화목 시설 점검">격주 화목 시설 점검</button>
+            <button class="ex-chip" type="button" data-ex="매달 첫째 셋째 월화 정기 보고">매달 첫째 셋째 월화 정기 보고</button>
+            <button class="ex-chip" type="button" data-ex="매달 마지막 금요일 월간 점검">매달 마지막 금요일 월간 점검</button>
+            <button class="ex-chip" type="button" data-ex="매달 말일 월말 정산">매달 말일 월말 정산</button>
+            <button class="ex-chip" type="button" data-ex="매달 25일 급여 확인">매달 25일 급여 확인</button>
+          </div>
+          <div class="help-card">반복 표현을 적으면 입력창 오른쪽에 <b>🔁 반복 배지</b>가 미리 뜨고, 구글 캘린더에 진짜 반복 일정(RRULE)으로 등록됩니다.</div>
+        </div>
+
+        <div class="help-pane" data-hpane="capture">
+          <h3>긴 카톡·공문·메일을 1초 만에 정리</h3>
+          <ul>
+            <li><b>Ctrl+C 두 번 (따닥)</b>: 원하는 글을 빠르게 두 번 복사하면 바로 정리 카드가 열립니다.</li>
+            <li><b>드래그 앤 드롭</b>: 메신저나 웹의 글을 마우스로 끌어 위젯 위에 놓으세요.</li>
+            <li><b>긴 글 붙여넣기</b>: 입력창에 여러 줄을 붙여넣으면 자동으로 일정 추출 모드로 전환됩니다.</li>
+            <li><b>마우스 옆 팝업</b>: 날짜와 업무 키워드가 함께 있는 글을 복사하면 커서 옆에 <b>[✦ 스마트 일정 정리]</b> 버튼이 뜹니다. (⚙ 설정에서 켜고 끌 수 있습니다.)</li>
+          </ul>
+          <div class="help-card">교육 안내·행사 공지처럼 대상·기간·방법·링크가 길게 적힌 개조식 글은 쪼개지 않고 <b>1건으로 깔끔하게 묶어</b> 링크와 방법을 상세 내용에 보존합니다.</div>
+        </div>
+
+        <div class="help-pane" data-hpane="briefing">
+          <h3>브리핑 화면 &amp; 상세 보기</h3>
+          <ul>
+            <li><b>3단계 크기</b>: 평소엔 얇은 <b>바 모드</b> → <b>브리핑</b>(오늘·지연·할 일) → <b>더 자세히</b>(D-7·D-30·D-60·처리 기록)</li>
+            <li><b>📄 상세 / 🔗 상세</b>: 추가 설명이나 링크가 있는 일정에만 버튼이 표시됩니다. 클릭 한 번으로 깔끔하게 펼치고 닫을 수 있으며, 링크는 기본 브라우저로 바로 열립니다.</li>
+            <li><b>날짜 옮기기 &amp; 메모</b>: 일정을 미루면 <b>날짜 이동 배지</b>가 자동 기록되어 몇 번 미뤘는지 한눈에 보입니다.</li>
+            <li><b>처리 기록 검색</b>: 완료·메모·날짜 이동 내역을 키워드나 날짜(예: <code>10/20</code>)로 즉시 찾을 수 있습니다.</li>
+          </ul>
+        </div>
+
+        <div class="help-pane" data-hpane="agent">
+          <h3>백업 &amp; 복원</h3>
+          <ul>
+            <li>일정과 할 일은 구글 계정에 실시간 동기화됩니다.</li>
+            <li><b>⚙ 연결 설정 → 백업 저장</b>을 누르면 원하는 폴더에 복원용 <b>.json</b> 파일과 메모장으로 바로 열어보는 <b>_요약.txt</b> 파일이 함께 저장됩니다.</li>
+          </ul>
+          <h3>Gemini API 키 (선택)</h3>
+          <ul>
+            <li>키를 넣지 않아도 기본 규칙 추출이 <b>완전 무료</b>로 동작합니다.</li>
+            <li>복잡한 장문 공지·카톡을 더 똑똑하게 요약하고 싶다면, 본인 Google AI Studio 무료 키를 ⚙ 설정에 입력해 쓸 수 있습니다.</li>
+          </ul>
+          <h3>AI 에이전트 비서 연동 팁</h3>
+          <div class="help-card">BC 브리핑은 일정을 <code>[ ] 제목</code>과 날짜·근거 구조로 구글 캘린더·Tasks에 저장합니다. Gemini나 Claude 등 AI 에이전트에 구글 캘린더를 연결해 두면 <b>"이번 주 밀린 업무 정리해줘"</b>, <b>"다음 주 회의 준비사항 알려줘"</b> 같은 개인 비서로 바로 활용할 수 있습니다.</div>
+          <div class="help-slot"><b>🧩 BC 브리핑 AI 에이전트 스킬 (확장 슬롯)</b><br>추후 전용 AI 스킬 파일이 배포되면 이곳에서 바로 내려받아 에이전트에 연결할 수 있습니다.</div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -700,9 +898,58 @@ function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;",
 function linkify(s){ return esc(s).replace(/(https?:\/\/[^\s<>"']+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
 let T = todayISO();
 
-/* ---------- 메모 문장에서 날짜·시간 읽기 (원본 동일) ---------- */
+/* ---------- 메모 문장에서 날짜·시간·반복(RRULE) 읽기 ---------- */
+const KO_TO_BYDAY = {"일":"SU","월":"MO","화":"TU","수":"WE","목":"TH","금":"FR","토":"SA"};
+const KO_ORD_MAP = {"첫째":1,"첫번째":1,"1째":1,"둘째":2,"두번째":2,"2째":2,"셋째":3,"세번째":3,"3째":3,"넷째":4,"네번째":4,"4째":4,"마지막":-1,"막":-1};
+const ORD_NUM_TO_KO = {1:"첫째",2:"둘째",3:"셋째",4:"넷째","-1":"마지막"};
+
+function daysInMonth(y, mo){ return new Date(Date.UTC(y, mo, 0)).getUTCDate(); }
+function nearestMatchingDow(baseIso, dowList){
+  for(let i=0; i<14; i++){
+    const cand = addDays(baseIso, i);
+    if(dowList.includes(dow(cand))) return cand;
+  }
+  return baseIso;
+}
+function nthDowInMonth(y, mo, nth, targetDow){
+  const dim = daysInMonth(y, mo);
+  if(nth > 0){
+    const firstDow = dow(isoOf(y, mo, 1));
+    const da = 1 + ((targetDow - firstDow + 7) % 7) + (nth - 1) * 7;
+    return da <= dim ? isoOf(y, mo, da) : null;
+  } else {
+    const lastDow = dow(isoOf(y, mo, dim));
+    const da = dim - ((lastDow - targetDow + 7) % 7);
+    return da >= 1 ? isoOf(y, mo, da) : null;
+  }
+}
+function nearestMonthlyOrdinal(baseIso, ords, dowList){
+  const [by, bm] = baseIso.split("-").map(Number);
+  const cands = [];
+  for(let mOff=0; mOff<3; mOff++){
+    let y = by, mo = bm + mOff;
+    while(mo > 12){ mo -= 12; y += 1; }
+    for(const o of ords){
+      for(const dw of dowList){
+        const iso = nthDowInMonth(y, mo, o, dw);
+        if(iso && dayNum(iso) >= dayNum(baseIso)) cands.push(iso);
+      }
+    }
+  }
+  cands.sort();
+  return cands[0] || baseIso;
+}
+function extractKoDays(str){
+  const cleaned = String(str || "").replace(/요일|욜/g, "");
+  const found = [];
+  for(const ch of cleaned){
+    if(KO_TO_BYDAY[ch] && !found.includes(ch)) found.push(ch);
+  }
+  return found;
+}
+
 function parseWhen(text){
-  let date = null, time = null, clean = text, m;
+  let date = null, time = null, rrule = null, rlabel = null, clean = text, m;
   const cut = (frag)=>{ clean = clean.replace(frag," "); };
   const [ty,tm,td] = T.split("-").map(Number);
   const nearestMD = (mo,da)=>{
@@ -710,40 +957,115 @@ function parseWhen(text){
     if(dayNum(iso) < dayNum(T)) iso = isoOf(ty+1,mo,da);
     return iso;
   };
-  if((m = text.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
-  else if((m = text.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
-  else if((m = text.match(/(오늘|내일|모레|글피)/))){
-    date = addDays(T, {"오늘":0,"내일":1,"모레":2,"글피":3}[m[1]]); cut(m[0]);
-  }
-  else if((m = text.match(/(이번\s*주|다음\s*주|담주)?\s*([월화수목금토일])요일/))){
-    const tOff = (DOW.indexOf(m[2]) + 6) % 7;
-    const monday = addDays(T, -((dow(T) + 6) % 7));
-    if(m[1] && /다음|담/.test(m[1])) date = addDays(monday, 7 + tOff);
-    else if(m[1]) date = addDays(monday, tOff);
-    else date = addDays(T, (DOW.indexOf(m[2]) - dow(T) + 7) % 7);
+
+  // 1) 반복 패턴 우선 인식
+  if((m = clean.match(/(?:매달|매월)\s*((?:(?:첫째|첫번째|1째|둘째|두번째|2째|셋째|세번째|3째|넷째|네번째|4째|마지막)(?:\s*주)?[\s,·\/]*)+)\s*([월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/])(?:\s*[,·\/]\s*[월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/]))*)/))){
+    const ordTokens = m[1].match(/첫째|첫번째|1째|둘째|두번째|2째|셋째|세번째|3째|넷째|네번째|4째|마지막/g) || [];
+    const ords = [...new Set(ordTokens.map(t => KO_ORD_MAP[t]).filter(Boolean))];
+    const days = extractKoDays(m[2]);
+    if(ords.length && days.length){
+      const bydays = [];
+      for(const o of ords) for(const d of days) bydays.push(String(o) + KO_TO_BYDAY[d]);
+      rrule = "RRULE:FREQ=MONTHLY;BYDAY=" + bydays.join(",");
+      rlabel = "매달 " + ords.map(o => ORD_NUM_TO_KO[String(o)]).join("·") + " " + days.join("");
+      date = nearestMonthlyOrdinal(T, ords, days.map(d => DOW.indexOf(d)));
+      cut(m[0]);
+    }
+  } else if((m = clean.match(/(?:매달|매월)\s*(?:말일|마지막\s*날)/))){
+    rrule = "RRULE:FREQ=MONTHLY;BYMONTHDAY=-1";
+    rlabel = "매달 말일";
+    date = isoOf(ty, tm, daysInMonth(ty, tm));
+    cut(m[0]);
+  } else if((m = clean.match(/(?:매달|매월)\s*(\d{1,2})\s*일/))){
+    const da = +m[1];
+    if(da >= 1 && da <= 31){
+      rrule = "RRULE:FREQ=MONTHLY;BYMONTHDAY=" + da;
+      rlabel = "매달 " + da + "일";
+      let mo = tm, y = ty;
+      const curDim = daysInMonth(y, mo);
+      let candDa = Math.min(da, curDim);
+      if(candDa < td){
+        mo += 1; if(mo > 12){ mo = 1; y += 1; }
+        candDa = Math.min(da, daysInMonth(y, mo));
+      }
+      date = isoOf(y, mo, candDa);
+      cut(m[0]);
+    }
+  } else if((m = clean.match(/(?:격주|2\s*주\s*마다)(?:\s*([월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/])(?:\s*[,·\/]\s*[월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/]))*))?/))){
+    const days = m[1] ? extractKoDays(m[1]) : [];
+    if(days.length){
+      rrule = "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=" + days.map(d => KO_TO_BYDAY[d]).join(",");
+      rlabel = "격주 " + days.join("");
+      date = nearestMatchingDow(T, days.map(d => DOW.indexOf(d)));
+    } else {
+      rrule = "RRULE:FREQ=WEEKLY;INTERVAL=2";
+      rlabel = "격주 반복";
+      date = T;
+    }
+    cut(m[0]);
+  } else if((m = clean.match(/(?:매주\s*)?(?:평일|주중)(?=\s|$|[0-9])/))){
+    rrule = "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
+    rlabel = "평일 반복";
+    date = nearestMatchingDow(T, [1,2,3,4,5]);
+    cut(m[0]);
+  } else if((m = clean.match(/매주(?:\s*([월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/])(?:\s*[,·\/]\s*[월화수목금토일]+(?:요일|욜)?(?=\s|$|[0-9,·\/]))*))?/))){
+    const days = m[1] ? extractKoDays(m[1]) : [];
+    if(days.length){
+      rrule = "RRULE:FREQ=WEEKLY;BYDAY=" + days.map(d => KO_TO_BYDAY[d]).join(",");
+      rlabel = "매주 " + days.join("");
+      date = nearestMatchingDow(T, days.map(d => DOW.indexOf(d)));
+    } else {
+      rrule = "RRULE:FREQ=WEEKLY";
+      rlabel = "매주 반복";
+      date = T;
+    }
+    cut(m[0]);
+  } else if((m = clean.match(/매일(?=\s|$|[0-9])/))){
+    rrule = "RRULE:FREQ=DAILY";
+    rlabel = "매일";
+    date = T;
     cut(m[0]);
   }
-  else if((m = text.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))/))){
-    const da = +m[1];
-    if(da>=1 && da<=31){
-      let mo = tm, y = ty;
-      if(da < td){ mo += 1; if(mo>12){ mo=1; y+=1; } }
-      date = isoOf(y,mo,da); cut(m[0]);
+
+  // 2) 단일 날짜 인식 (반복이 없거나, 반복과 함께 명시적 시작 날짜가 적힌 경우)
+  if(!rrule){
+    if((m = clean.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
+    else if((m = clean.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
+    else if((m = clean.match(/(오늘|내일|모레|글피)/))){
+      date = addDays(T, {"오늘":0,"내일":1,"모레":2,"글피":3}[m[1]]); cut(m[0]);
+    }
+    else if((m = clean.match(/(이번\s*주|다음\s*주|담주)?\s*([월화수목금토일])요일/))){
+      const tOff = (DOW.indexOf(m[2]) + 6) % 7;
+      const monday = addDays(T, -((dow(T) + 6) % 7));
+      if(m[1] && /다음|담/.test(m[1])) date = addDays(monday, 7 + tOff);
+      else if(m[1]) date = addDays(monday, tOff);
+      else date = addDays(T, (DOW.indexOf(m[2]) - dow(T) + 7) % 7);
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))/))){
+      const da = +m[1];
+      if(da>=1 && da<=31){
+        let mo = tm, y = ty;
+        if(da < td){ mo += 1; if(mo>12){ mo=1; y+=1; } }
+        date = isoOf(y,mo,Math.min(da, daysInMonth(y, mo))); cut(m[0]);
+      }
     }
   }
-  if((m = text.match(/(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
+
+  // 3) 시간 인식
+  if((m = clean.match(/(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
     let h = +m[2], mi = m[4] ? 30 : (m[3] ? +m[3] : 0);
     if(m[1]==="오후" && h<12) h += 12;
     else if(m[1]==="오전" && h===12) h = 0;
     else if(!m[1] && h>=1 && h<=6) h += 12;
     if(h<=23){ time = pad(h)+":"+pad(mi); cut(m[0]); }
-  } else if((m = text.match(/(\d{1,2}):(\d{2})/))){
+  } else if((m = clean.match(/(\d{1,2}):(\d{2})/))){
     if(+m[1]<=23 && +m[2]<=59){ time = pad(+m[1])+":"+m[2]; cut(m[0]); }
   }
   if(date) clean = clean.replace(/[월화수목금토일]요일/g," ").replace(/(^|\s)(까지|부터|에)(\s|$)/g," ");
   clean = clean.replace(/^(까지|부터)\s*/,"");
   clean = clean.replace(/\s+/g," ").replace(/^[\s,.\-—]+|[\s,.\-—]+$/g,"");
-  return { date, time, title: clean || text.trim() };
+  return { date, time, rrule, rlabel, title: clean || text.trim() };
 }
 
 /* ---------- 로컬 서버 API 호출 ---------- */
@@ -872,6 +1194,19 @@ function restText(desc){
   const s = splitDesc(desc);
   return [s.pre].concat(s.blocks.filter(b=> b.kind==="other").map(blockText)).filter(Boolean).join("\n\n");
 }
+function meaningfulDetail(desc){
+  const raw = restText(desc);
+  if(!raw) return "";
+  const kept = raw.split("\n").filter(ln => {
+    const t = ln.trim();
+    if(!t) return false;
+    if(/^실제\s*날짜\s*[—\-:]/.test(t)) return false;
+    if(/^원래\s*날짜\s*/.test(t)) return false;
+    if(/^근거\s*[—\-:]\s*(사용자\s*즉석\s*메모|메시지\s*블록\s*캡처|Google\s*Tasks)/.test(t)) return false;
+    return true;
+  });
+  return kept.join("\n").trim();
+}
 function memosHtml(desc, key){
   const s = splitDesc(desc);
   return s.blocks.map((b,i)=>{
@@ -889,19 +1224,20 @@ function rowHtml(it, ddHtml, metaHtml, checkable, done){
     : '<button class="cb'+(done?' on':'')+'" type="button" data-act="check" data-key="'+esc(key)+'" aria-label="완료 처리"'+(done?' disabled':'')+'>'+(done?'✓':'')+'</button>';
   const mc = memoCount(it.desc);
   const memoTag = mc ? '<span class="tag memo">메모 '+mc+'</span>' : '';
-  const rest = restText(it.desc);
-  const hoverHtml = rest
-    ? '<div class="hover-preview">'+linkify(rest)+'</div>' : '';
-  const note = rest
-    ? '<details class="det"><summary></summary><div class="note-body">'+linkify(rest)+'</div></details>' : '';
-  return '<div class="row'+(done?' done':'')+(rest?' has-detail':'')+'" data-row data-key="'+esc(key)+'">'+cb+ddHtml+
+  const det = meaningfulDetail(it.desc);
+  const hasUrl = det && /https?:\/\//.test(det);
+  const detBtn = det
+    ? '<button class="det-pill" type="button" data-act="detail" data-key="'+esc(key)+'">'+(hasUrl?'🔗 상세':'📄 상세')+'</button>' : '';
+  const detCard = det
+    ? '<div class="detail-card">'+linkify(det)+'</div>' : '';
+  return '<div class="row'+(done?' done':'')+'" data-row data-key="'+esc(key)+'">'+cb+ddHtml+
     '<div class="body"><div class="title">'+esc(it.title)+'</div>'+
     '<div class="memolist">'+memosHtml(it.desc,key)+'</div>'+
-    '<div class="meta">'+metaHtml+memoTag+
+    '<div class="meta">'+metaHtml+memoTag+detBtn+
     '<button class="lnk" type="button" data-act="tedit" data-key="'+esc(key)+'">제목 수정</button>'+
     '<button class="lnk" type="button" data-act="memo" data-key="'+esc(key)+'">메모</button></div>'+
-    hoverHtml+
-    '<div class="memoslot"></div>'+note+'</div></div>';
+    detCard+
+    '<div class="memoslot"></div></div></div>';
 }
 function evRow(ev){
   const meta = fmt(ev.date) + (ev.timed? " "+ev.timed : "") + " ";
@@ -1122,7 +1458,7 @@ function noteWhen(n){
   const w = parseWhen(n.text);
   const date = PICK[n.id] !== undefined ? PICK[n.id] : w.date;
   const time = NOTIME[n.id] ? null : w.time;
-  return { date, time, title: w.title };
+  return { date, time, rrule: w.rrule, rlabel: w.rlabel, title: w.title };
 }
 function noteRow(n){
   const w = noteWhen(n);
@@ -1130,8 +1466,8 @@ function noteRow(n){
   const wk = w.date && (dow(w.date)===0 || dow(w.date)===6);
   const prev = wk ? prevWorkday(w.date) : null;
   const dateInput = '<input type="date" class="dpick" data-nid="'+esc(n.id)+'" value="'+esc(w.date||"")+'" aria-label="날짜 선택">';
-  const timeChip = w.time
-    ? '<span class="timechip">'+esc(w.time)+'<button type="button" data-act="notime" data-nid="'+esc(n.id)+'">×</button></span>' : '';
+  const timeChip = (w.rlabel ? '<span class="rchip">🔁 '+esc(w.rlabel)+'</span>' : '') + (w.time
+    ? '<span class="timechip">'+esc(w.time)+'<button type="button" data-act="notime" data-nid="'+esc(n.id)+'">×</button></span>' : '');
   let act = "";
   if(!w.date){
     act += '<span class="wk">날짜 없음 · 고르거나 할 일로 보내세요</span><button class="btn" type="button" disabled>캘린더에 올리기</button>';
@@ -1140,7 +1476,7 @@ function noteRow(n){
       '<button class="btn accent" type="button" data-act="cal" data-mode="same" data-nid="'+esc(n.id)+'">'+fmt(w.date)+'</button>'+
       '<button class="btn" type="button" data-act="cal" data-mode="prev" data-nid="'+esc(n.id)+'">직전 근무일 '+fmt(prev)+'</button>';
   } else {
-    act += '<button class="btn accent" type="button" data-act="cal" data-mode="same" data-nid="'+esc(n.id)+'">캘린더에 올리기 · '+fmt(w.date)+(w.time?' '+w.time:'')+'</button>';
+    act += '<button class="btn accent" type="button" data-act="cal" data-mode="same" data-nid="'+esc(n.id)+'">캘린더에 올리기 · '+(w.rlabel ? '🔁 '+esc(w.rlabel)+' (시작 '+fmt(w.date)+')' : fmt(w.date))+(w.time?' '+w.time:'')+'</button>';
   }
   act += '<span class="grow"></span>'+
     '<button class="btn '+(w.date?'ghost':'accent')+'" type="button" data-act="todo" data-nid="'+esc(n.id)+'">할 일로</button>'+
@@ -1215,13 +1551,16 @@ async function noteToCalendar(nid, mode){
   const day = mode==="prev" ? prevWorkday(w.date) : w.date;
   const moved = day !== w.date;
   const label = DOW[dow(day)];
-  const title = "[ ] " + w.title + " (" + md(day) + " " + label + (w.time ? " "+w.time : "") + ")";
+  const suffix = w.rlabel ? (w.rlabel + (w.time ? " " + w.time : "")) : (md(day) + " " + label + (w.time ? " " + w.time : ""));
+  const title = "[ ] " + w.title + " (" + suffix + ")";
   const lines = [
     "실제 날짜 — " + day + "(" + label + ")" + (w.time ? " " + w.time : " 종일"),
+    w.rlabel ? "반복 — " + w.rlabel + " (" + w.rrule + ")" : null,
     moved ? "원래 날짜 " + md(w.date) + "(" + DOW[dow(w.date)] + ")였으나 직전 근무일로 등록" : null,
     "근거 — 사용자 즉석 메모 (" + T + ") 「" + n.text + "」"
   ].filter(Boolean).join("\n");
   const input = { calendarId: CAL, summary: title, description: lines };
+  if(w.rrule) input.recurrence = [w.rrule];
   if(w.time){
     const [h,mi] = w.time.split(":").map(Number);
     const eh = h+1 > 23 ? "23:59" : pad(h+1)+":"+pad(mi);
@@ -1408,7 +1747,10 @@ function updateParsePill(){
   const pill = document.getElementById("parse-pill");
   if(!val){ pill.classList.remove("show"); return; }
   const w = parseWhen(val);
-  if(w.date){
+  if(w.rlabel){
+    pill.textContent = "🔁 " + w.rlabel + (w.time ? " " + w.time : "");
+    pill.classList.add("show");
+  } else if(w.date){
     pill.textContent = fmt(w.date) + (w.time ? " " + w.time : "");
     pill.classList.add("show");
   } else {
@@ -1513,6 +1855,13 @@ document.addEventListener("click", (ev)=>{
   if(!el) return;
   const act = el.dataset.act;
   if(act==="check") doCheck(el);
+  else if(act==="detail"){
+    const card = el.closest(".body").querySelector(".detail-card");
+    if(card){
+      const opened = card.classList.toggle("show");
+      el.classList.toggle("open", opened);
+    }
+  }
   else if(act==="memo") openMemo(el);
   else if(act==="medit") openMemoEdit(el);
   else if(act==="tedit") openTitleEdit(el);
@@ -1549,7 +1898,7 @@ window.receiveCapturedText = async function(text) {
       '<div class="capture-card">' +
         '<div class="cap-head"><div class="cap-title">클립보드가 비어 있습니다</div>' +
         '<button class="btn ghost" type="button" id="cap-close-empty">닫기</button></div>' +
-        '<div style="font-size:12px;color:var(--muted);">카톡·메일·문서에서 텍스트를 마우스로 블록 지정한 뒤 <b>Alt+Shift+Q</b>를 누르거나, 복사(Ctrl+C) 후 <b>✨</b> 버튼을 눌러 주세요.</div>' +
+        '<div style="font-size:12px;color:var(--muted);">카톡·메일·문서에서 텍스트를 <b>Ctrl+C 두 번</b> 누르거나 위젯에 끌어다 놓아 주세요. 복사 후 <b>✨</b> 버튼을 눌러도 됩니다.</div>' +
       '</div>';
     const btn = document.getElementById("cap-close-empty");
     if (btn) btn.onclick = () => { area.innerHTML = ""; };
@@ -1755,7 +2104,9 @@ async function checkUpdateQuietly() {
     if (info && info.has_update) {
       UPDATE_INFO = info;
       const btn = document.getElementById("update-btn");
-      btn.textContent = "⬆ v" + info.latest_version + " 업데이트";
+      btn.textContent = info.mode === "hotpatch"
+        ? "⚡ v" + info.latest_version + " 빠른 패치"
+        : "⬆ v" + info.latest_version + " 업데이트";
       btn.classList.add("show");
     }
   } catch (_) {}
@@ -1764,11 +2115,31 @@ async function checkUpdateQuietly() {
 document.getElementById("update-btn").onclick = async () => {
   if (!UPDATE_INFO) return;
   const btn = document.getElementById("update-btn");
-  if (UPDATE_INFO.download_url) {
+  if (UPDATE_INFO.mode === "hotpatch" && UPDATE_INFO.patch_url) {
+    btn.disabled = true;
+    btn.textContent = "패치 적용 중...";
+    try {
+      await apiPost("/api/update/install", {
+        mode: "hotpatch",
+        patch_url: UPDATE_INFO.patch_url,
+        latest_version: UPDATE_INFO.latest_version
+      });
+      showToast("v" + UPDATE_INFO.latest_version + " 빠른 업데이트 완료! 새로고침합니다.");
+      setTimeout(() => {
+        if (bridge && bridge.reloadPage) bridge.reloadPage();
+        else location.reload();
+      }, 700);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = "⚡ v" + UPDATE_INFO.latest_version + " 빠른 패치";
+      showErr("빠른 패치 적용 실패: " + (e.message || String(e)));
+    }
+  } else if (UPDATE_INFO.download_url) {
     btn.disabled = true;
     btn.textContent = "다운로드 중...";
     try {
       await apiPost("/api/update/install", {
+        mode: "installer",
         download_url: UPDATE_INFO.download_url,
         asset_name: UPDATE_INFO.asset_name || "BC_Briefing_Setup.exe"
       });
@@ -1789,7 +2160,48 @@ document.getElementById("onboard-ok").onclick = async () => {
   try { await apiPost("/api/settings", { onboarding_dismissed: true }); } catch (_) {}
 };
 
+/* ---------- 4탭 도움말 모달 ---------- */
+const helpModal = document.getElementById("help-modal");
+function closeHelpModal() {
+  helpModal.classList.remove("show");
+  helpModal.setAttribute("aria-hidden", "true");
+}
+document.getElementById("help-toggle").onclick = () => {
+  if (MODE === "bar") setMode("quick");
+  helpModal.classList.add("show");
+  helpModal.setAttribute("aria-hidden", "false");
+};
+document.getElementById("help-close-btn").onclick = closeHelpModal;
+helpModal.addEventListener("click", (e) => {
+  if (e.target === helpModal) closeHelpModal();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && helpModal.classList.contains("show")) closeHelpModal();
+});
+document.getElementById("help-tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest(".help-tab");
+  if (!tab) return;
+  const target = tab.dataset.htab;
+  document.querySelectorAll(".help-tab").forEach(b => b.classList.toggle("active", b.dataset.htab === target));
+  document.querySelectorAll(".help-pane").forEach(p => p.classList.toggle("active", p.dataset.hpane === target));
+});
+helpModal.addEventListener("click", (e) => {
+  const chip = e.target.closest(".ex-chip");
+  if (!chip) return;
+  const inp = document.getElementById("note-input");
+  inp.value = chip.dataset.ex || chip.textContent;
+  updateParsePill();
+  closeHelpModal();
+  inp.focus();
+  showToast("예시를 입력창에 넣었습니다. Enter 또는 Ctrl+Enter로 등록하세요.");
+});
+
+/* ---------- 네이티브 윈도우 백업/복원 (브라우저 폴백 포함) ---------- */
 document.getElementById("cfg-backup-btn").onclick = async () => {
+  if (bridge && bridge.saveBackupWithDialog) {
+    bridge.saveBackupWithDialog();
+    return;
+  }
   try {
     const res = await fetch("/api/backup/export", { cache: "no-store" });
     const text = await res.text();
@@ -1807,6 +2219,10 @@ document.getElementById("cfg-backup-btn").onclick = async () => {
   }
 };
 document.getElementById("cfg-restore-btn").onclick = () => {
+  if (bridge && bridge.restoreBackupWithDialog) {
+    bridge.restoreBackupWithDialog();
+    return;
+  }
   document.getElementById("cfg-restore-file").click();
 };
 document.getElementById("cfg-restore-file").addEventListener("change", async (e) => {
