@@ -1,0 +1,123 @@
+# 앱 설정 및 로컬 데이터 경로 관리 (BC 브리핑)
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+APP_NAME = "BC 브리핑"
+APP_VERSION = "2.1.0"
+APP_AUTHOR = "김병철"
+# GitHub Releases 자동 업데이트용 저장소 (예: "username/bc-briefing", 비어 있으면 체크 생략)
+GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
+
+APP_DIR_NAME = "업무브리핑"
+DEFAULT_CALENDAR_ID = "primary"
+DEFAULT_TASKLIST_ID = "@default"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "calendar": {
+        "calendar_id": DEFAULT_CALENDAR_ID,
+    },
+    "tasks": {
+        "tasklist_id": DEFAULT_TASKLIST_ID,
+    },
+    "ai": {
+        "gemini_api_key": "",
+        "model": DEFAULT_GEMINI_MODEL,
+    },
+    "update": {
+        "github_repo": GITHUB_REPO,
+    },
+    "widget": {
+        "x": None,
+        "y": None,
+        "opacity_idle": 0.88,
+        "opacity_hover": 1.0,
+        "always_on_top": True,
+        "clip_popup_enabled": True,
+        "onboarding_dismissed": False,
+    },
+}
+
+
+def get_bundle_dir() -> Path:
+    """PyInstaller 실행 파일 내부 리소스 경로 또는 개발 환경 프로젝트 루트 반환."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parent.parent
+
+
+def get_app_data_dir() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        d = Path(local_app) / APP_DIR_NAME
+    else:
+        d = Path.home() / f".{APP_DIR_NAME}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_config_path() -> Path:
+    return get_app_data_dir() / "config_v2.json"
+
+
+def get_credentials_path() -> Path:
+    """사용자 AppData의 credentials.json을 우선 사용하고, 없으면 EXE 내장본 사용."""
+    user_cred = get_app_data_dir() / "credentials.json"
+    if user_cred.exists():
+        return user_cred
+    bundled = get_bundle_dir() / "credentials.json"
+    if bundled.exists():
+        return bundled
+    return user_cred
+
+
+def get_token_path() -> Path:
+    return get_app_data_dir() / "token.json"
+
+
+def get_db_path() -> Path:
+    return get_app_data_dir() / "briefing_db.json"
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_config() -> dict[str, Any]:
+    path = get_config_path()
+    if not path.exists():
+        v1 = get_app_data_dir() / "config.json"
+        if v1.exists():
+            try:
+                old = json.loads(v1.read_text(encoding="utf-8"))
+                cfg = _deep_merge(DEFAULT_CONFIG, {})
+                cal_id = old.get("calendar", {}).get("calendar_id")
+                if cal_id:
+                    cfg["calendar"]["calendar_id"] = cal_id
+                save_config(cfg)
+                return cfg
+            except Exception:
+                pass
+        save_config(DEFAULT_CONFIG)
+        return _deep_merge(DEFAULT_CONFIG, {})
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return _deep_merge(DEFAULT_CONFIG, raw if isinstance(raw, dict) else {})
+    except Exception:
+        return _deep_merge(DEFAULT_CONFIG, {})
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    path = get_config_path()
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
