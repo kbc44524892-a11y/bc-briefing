@@ -47,7 +47,6 @@ if errorlevel 1 (
 
 echo [4/4] Checking Inno Setup for single-file installer...
 set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist "%ISCC%" (
     "%ISCC%" "build\bc_briefing.iss"
     echo [Done] Installer created in dist_installer\BC_Briefing_Setup.exe

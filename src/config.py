@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 APP_AUTHOR = "김병철"
 # GitHub Releases 자동 업데이트용 저장소 (예: "username/bc-briefing", 비어 있으면 체크 생략)
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
@@ -82,6 +82,7 @@ def get_token_path() -> Path:
 
 def get_db_path() -> Path:
     return get_app_data_dir() / "briefing_db.json"
+
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

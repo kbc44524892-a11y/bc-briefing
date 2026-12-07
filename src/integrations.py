@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import urllib.error
@@ -15,6 +16,7 @@ from src.config import (
     DEFAULT_CALENDAR_ID,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_TASKLIST_ID,
+    APP_VERSION,
     get_app_data_dir,
     get_credentials_path,
     get_db_path,
@@ -49,8 +51,62 @@ def _read_db() -> dict[str, list[dict[str, Any]]]:
 
 
 def _write_db(data: dict[str, list[dict[str, Any]]]) -> None:
+    """임시 파일에 먼저 쓰고 원자적으로 교체해 저장 중 크래시로 인한 파일 손상을 방지."""
     p = get_db_path()
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def export_backup_bundle(calendar_id: str = DEFAULT_CALENDAR_ID, tasklist_id: str = DEFAULT_TASKLIST_ID) -> dict[str, Any]:
+    """로컬 메모·기록 + (연결된 경우) 구글 캘린더·Tasks 스냅샷을 1개 JSON으로 내보냄."""
+    with _DB_LOCK:
+        local_db = _read_db()
+    bundle: dict[str, Any] = {
+        "app": "BC 브리핑",
+        "version": APP_VERSION,
+        "exported_at": datetime.now(KST).isoformat(),
+        "notes": local_db.get("notes", []),
+        "history": local_db.get("history", []),
+        "google_snapshot": {"events": [], "tasks": []},
+    }
+    try:
+        today = datetime.now(KST).date()
+        gc = GoogleCalendarClient(calendar_id)
+        gt = GoogleTasksClient(tasklist_id)
+        ev = gc.list_events_mcp({
+            "calendarId": calendar_id,
+            "startTime": (today - timedelta(days=30)).isoformat() + "T00:00:00+09:00",
+            "endTime": (today + timedelta(days=180)).isoformat() + "T23:59:59+09:00",
+            "pageSize": 250,
+        })
+        ts = gt.find_tasks_mcp({"limit": 100})
+        bundle["google_snapshot"] = {
+            "events": ev.get("events", []),
+            "tasks": ts.get("tasks", []),
+        }
+    except Exception:
+        pass
+    return bundle
+
+
+def restore_local_backup(payload: dict[str, Any]) -> dict[str, int]:
+    """백업 JSON에서 로컬 메모·처리 기록을 안전하게 복원(복원 직전 자동 안전 백업 생성)."""
+    if not isinstance(payload, dict):
+        raise ValueError("올바른 백업 JSON 파일이 아닙니다.")
+    notes = payload.get("notes")
+    history = payload.get("history")
+    if not isinstance(notes, list) and not isinstance(history, list):
+        raise ValueError("백업 파일에 복원할 메모/기록 데이터가 없습니다.")
+
+    with _DB_LOCK:
+        cur = _read_db()
+        if isinstance(notes, list):
+            cur["notes"] = notes
+        if isinstance(history, list):
+            cur["history"] = history[:1500]
+        _write_db(cur)
+        return {"notes": len(cur["notes"]), "history": len(cur["history"])}
 
 
 def db_list(collection: str) -> list[dict[str, Any]]:

@@ -33,8 +33,10 @@ from src.integrations import (
     db_delete,
     db_list,
     db_update,
+    export_backup_bundle,
     extract_schedule_items,
     get_connection_status,
+    restore_local_backup,
 )
 from src.updater import check_for_update, download_and_launch_installer
 
@@ -121,6 +123,22 @@ class BriefingHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/backup/export":
+            cfg = load_config()
+            cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
+            tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
+            bundle = export_backup_bundle(cal_id, tasklist_id)
+            raw = json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")
+            fname = f"BC_Briefing_Backup_{date.today().strftime('%Y%m%d')}.json"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/api/update/check":
             self._send_json(check_for_update())
             return
@@ -134,6 +152,11 @@ class BriefingHandler(BaseHTTPRequestHandler):
             cfg = load_config()
             cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
             tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
+
+            if path == "/api/backup/restore":
+                counts = restore_local_backup(body)
+                self._send_json({"ok": True, "counts": counts, "notes": db_list("notes"), "history": db_list("history")})
+                return
 
             if path == "/api/update/install":
                 res = download_and_launch_installer(

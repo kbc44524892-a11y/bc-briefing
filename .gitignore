@@ -6,8 +6,3 @@ _backup*/
 credentials.json
 token.json
 .env
-dist/
-dist_installer/
-*.spec
-build/BC_Briefing/
-build/bc_icon.ico
