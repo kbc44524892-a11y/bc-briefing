@@ -1,15 +1,25 @@
 # 구글 캘린더 · Google Tasks · 로컬 DB(notes, history) · 일정 자동 추출 연동 모듈
 from __future__ import annotations
 
+import base64
+import email
+from email import policy as email_policy
+import io
 import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from src.config import (
@@ -433,9 +443,9 @@ def extract_schedule_items(
             f"오늘 날짜는 {today.isoformat()} ({dow_label}요일, 한국 시간)입니다.\n"
             "아래 메신저/메일/공문 원문에서 사용자가 처리해야 할 업무 일정 또는 할 일을 추출하세요.\n"
             "핵심 규칙:\n"
-            "1) 부패방지교육 안내, 행사 공지, 공문처럼 하나의 주제에 대해 대상·기간·방법·접속링크·유의사항이 개조식으로 길게 적힌 글은 절대 여러 항목으로 쪼개지 말고 **1개의 일정**으로 묶으세요.\n"
+            "1) 교육 안내, 행사 공지, 공문처럼 하나의 주제에 대해 대상·기간·방법·접속링크·유의사항이 개조식으로 길게 적힌 글은 절대 여러 항목으로 쪼개지 말고 **1개의 일정**으로 묶으세요.\n"
             "2) 서로 다른 독립된 업무가 명시된 경우에만 항목별로 분리하세요.\n"
-            "3) title은 날짜/시간을 뺀 핵심 업무명(예: '부패방지교육 이수 마감', '학과장회의')으로 35자 이내로 깔끔하게 요약하세요.\n"
+            "3) title은 날짜/시간을 뺀 핵심 업무명(예: '보안교육 이수 마감', '주간회의')으로 35자 이내로 깔끔하게 요약하세요.\n"
             "4) date는 마감일 또는 실시일 기준 YYYY-MM-DD(없으면 null), time은 24시간제 HH:MM(없으면 null). 기간(A~B)이 있으면 마감일 B를 우선합니다.\n"
             "5) memo에는 원문의 접속 URL(링크 원문 그대로!), 처리/이수 방법, 담당자, 유의사항을 빠뜨리지 말고 줄바꿈 개조식으로 정리해 보존하세요.\n"
             "6) 날짜가 있으면 target은 'calendar', 없으면 'task'로 지정하세요.\n"
@@ -481,6 +491,253 @@ def extract_schedule_items(
         "items": _extract_rule_based(cleaned, today),
         "raw": cleaned,
     }
+
+
+# ---------- 파일(PDF·HWPX·DOCX·TXT·EML) 및 이미지(Vision / Windows OCR) 스마트 추출 ----------
+def ocr_image_windows(image_bytes: bytes) -> str:
+    """Windows 10/11 내장 한국어 OCR(WinRT)을 경량 PowerShell로 호출."""
+    if sys.platform != "win32":
+        return ""
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tf.write(image_bytes)
+            tmp_path = tf.name
+        ps_script = (
+            "$ErrorActionPreference='Stop'; "
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+            "Function Await($WinRtTask, $ResultType) { $asTask = $asTaskGeneric.MakeGenericMethod($ResultType); $netTask = $asTask.Invoke($null, @($WinRtTask)); $netTask.Wait(-1) | Out-Null; return $netTask.Result }; "
+            "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime] | Out-Null; "
+            "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:BC_OCR_IMG)) ([Windows.Storage.StorageFile]); "
+            "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+            "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+            "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
+            "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+            "if ($null -eq $engine) { $lang = New-Object Windows.Globalization.Language('ko'); $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang); } "
+            "$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult]); "
+            "$lines = $result.Lines | ForEach-Object { $_.Text }; "
+            "Write-Output ($lines -join [Environment]::NewLine)"
+        )
+        env = dict(os.environ)
+        env["BC_OCR_IMG"] = tmp_path
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            env=env,
+            creationflags=flags,
+        )
+        if proc.returncode == 0:
+            return (proc.stdout or "").strip()
+        return ""
+    except Exception:
+        return ""
+    finally:
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def extract_schedule_from_image(
+    image_bytes: bytes,
+    mime_type: str = "image/png",
+    gemini_api_key: str = "",
+    model: str = DEFAULT_GEMINI_MODEL,
+) -> dict[str, Any]:
+    """스샷·포스터·스캔 이미지에서 일정 추출 (Gemini 키 있으면 Vision, 없으면 Windows 내장 OCR)."""
+    if not image_bytes:
+        return {"engine": "ocr", "items": [], "raw": "", "warning": "이미지 데이터가 비어 있습니다."}
+
+    today = datetime.now(KST).date()
+    dow_label = DOW_KO[today.weekday()]
+    key = (gemini_api_key or "").strip()
+    warning = ""
+
+    if key:
+        prompt = (
+            f"오늘 날짜는 {today.isoformat()} ({dow_label}요일, 한국 시간)입니다.\n"
+            "첨부된 화면 캡처, 포스터, 또는 공문 이미지에서 사용자가 처리해야 할 업무 일정·마감일·할 일을 추출하세요.\n"
+            "핵심 규칙:\n"
+            "1) 하나의 행사·교육·공지 안내 이미지라면 여러 항목으로 쪼개지 말고 1개의 일정으로 묶으세요.\n"
+            "2) 서로 다른 독립된 업무 목록이 보이면 항목별로 분리하세요.\n"
+            "3) title은 핵심 업무명을 35자 이내로 요약하고, date는 YYYY-MM-DD(기간이면 마감일 우선, 없으면 null), time은 HH:MM(없으면 null)으로 적으세요.\n"
+            "4) memo에는 이미지 속 URL, 접속 방법, 장소, 유의사항을 줄바꿈으로 정리하세요.\n"
+            "5) 날짜가 있으면 target은 'calendar', 없으면 'task'.\n"
+            '6) 반드시 {"items":[{"title":"","date":null,"time":null,"memo":"","target":"calendar"}]} JSON 형식으로만 응답하세요.'
+        )
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model or DEFAULT_GEMINI_MODEL)}:generateContent?key={urllib.parse.quote(key)}"
+        )
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        payload = json.dumps(
+            {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": mime_type or "image/png", "data": b64}},
+                        ]
+                    }
+                ],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "responseMimeType": "application/json",
+                },
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = data["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(txt)
+            items = _normalize_extracted_items(parsed.get("items") if isinstance(parsed, dict) else parsed)
+            if items:
+                return {"engine": "gemini-vision", "items": items, "raw": "(이미지에서 AI 추출 완료)"}
+        except urllib.error.HTTPError as e:
+            warning = f"Gemini Vision 오류(HTTP {e.code})로 Windows 내장 문자 인식을 사용했습니다."
+        except Exception as e:
+            warning = f"Gemini Vision 호출 실패({e})로 Windows 내장 문자 인식을 사용했습니다."
+
+    ocr_text = ocr_image_windows(image_bytes)
+    if not ocr_text:
+        return {
+            "engine": "ocr",
+            "items": [],
+            "raw": "",
+            "warning": warning or "이미지에서 글자를 읽지 못했습니다. ⚙ 설정에 Gemini API 키를 넣으면 표·포스터도 정확히 인식합니다.",
+        }
+    items = _extract_rule_based(ocr_text, today)
+    res: dict[str, Any] = {"engine": "ocr", "items": items, "raw": ocr_text}
+    if warning:
+        res["warning"] = warning
+    elif not key:
+        res["warning"] = "Windows 내장 문자 인식(OCR)으로 읽었습니다. 표·포스터는 ⚙에 Gemini 키 연결 시 더 정확합니다."
+    return res
+
+
+def _extract_docx_text(raw_bytes: bytes) -> str:
+    out: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        if "word/document.xml" not in zf.namelist():
+            return ""
+        root = ET.fromstring(zf.read("word/document.xml"))
+        for p in root.iter():
+            if p.tag.endswith("}p"):
+                chunks = [t.text for t in p.iter() if t.tag.endswith("}t") and t.text]
+                line = "".join(chunks).strip()
+                if line:
+                    out.append(line)
+    return "\n".join(out)
+
+
+def _extract_hwpx_text(raw_bytes: bytes) -> str:
+    out: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        sec_names = sorted(
+            n for n in zf.namelist()
+            if n.lower().startswith("contents/section") and n.lower().endswith(".xml")
+        )
+        for name in sec_names:
+            root = ET.fromstring(zf.read(name))
+            for p in root.iter():
+                if p.tag.endswith("}p"):
+                    chunks = [t.text for t in p.iter() if t.tag.endswith("}t") and t.text]
+                    line = "".join(chunks).strip()
+                    if line:
+                        out.append(line)
+    return "\n".join(out)
+
+
+def _extract_eml_text(raw_bytes: bytes) -> str:
+    msg = email.message_from_bytes(raw_bytes, policy=email_policy.default)
+    parts: list[str] = []
+    subj = str(msg.get("subject") or "").strip()
+    if subj:
+        parts.append(subj)
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.get_content_type() == "text/plain":
+                try:
+                    parts.append(part.get_content())
+                except Exception:
+                    pass
+    else:
+        try:
+            parts.append(msg.get_content())
+        except Exception:
+            pass
+    return "\n".join(p.strip() for p in parts if str(p or "").strip())
+
+
+def extract_content_from_file(filename: str, raw_bytes: bytes) -> dict[str, Any]:
+    """PDF·HWPX·DOCX·TXT·EML·이미지 파일에서 텍스트 또는 이미지를 추출."""
+    ext = Path(filename or "").suffix.lower()
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+        mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
+        return {"kind": "image", "image_bytes": raw_bytes, "mime_type": mime}
+
+    if ext in (".txt", ".md", ".csv"):
+        for enc in ("utf-8-sig", "utf-8", "cp949", "euc-kr"):
+            try:
+                return {"kind": "text", "text": raw_bytes.decode(enc).strip()}
+            except UnicodeDecodeError:
+                continue
+        return {"kind": "text", "text": raw_bytes.decode("utf-8", errors="replace").strip()}
+
+    if ext == ".docx":
+        return {"kind": "text", "text": _extract_docx_text(raw_bytes)}
+
+    if ext == ".hwpx":
+        return {"kind": "text", "text": _extract_hwpx_text(raw_bytes)}
+
+    if ext == ".eml":
+        return {"kind": "text", "text": _extract_eml_text(raw_bytes)}
+
+    if ext == ".pdf":
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages_text: list[str] = []
+        for page in reader.pages[:5]:
+            t = (page.extract_text() or "").strip()
+            if t:
+                pages_text.append(t)
+        combined = "\n\n".join(pages_text).strip()
+        if len(combined) >= 15:
+            return {"kind": "text", "text": combined[:8000]}
+        # 스캔 PDF: 첫 페이지에 포함된 이미지를 꺼내 이미지 인식 경로로 전달
+        for page in reader.pages[:2]:
+            try:
+                for img in page.images:
+                    if img.data:
+                        im_ext = Path(img.name or "").suffix.lower()
+                        mime = "image/jpeg" if im_ext in (".jpg", ".jpeg") else "image/png"
+                        return {"kind": "image", "image_bytes": img.data, "mime_type": mime}
+            except Exception:
+                continue
+        return {"kind": "text", "text": combined}
+
+    if ext == ".hwp":
+        raise ValueError("구형 .hwp 파일은 한글에서 내용을 복사하거나 화면 캡처(PrtSc)로 넣어주세요. (.hwpx는 바로 지원)")
+
+    raise ValueError(f"지원하지 않는 파일 형식입니다: {ext or filename}")
 
 
 # ---------- Google OAuth 공용 ----------

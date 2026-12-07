@@ -1,6 +1,7 @@
 # 로컬 브리핑 API 및 UI 서빙 서버
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -35,6 +36,8 @@ from src.integrations import (
     db_list,
     db_update,
     export_backup_bundle,
+    extract_content_from_file,
+    extract_schedule_from_image,
     extract_schedule_items,
     get_connection_status,
     restore_local_backup,
@@ -186,6 +189,53 @@ class BriefingHandler(BaseHTTPRequestHandler):
                     gemini_api_key=ai_cfg.get("gemini_api_key", ""),
                     model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
                 )
+                self._send_json(res)
+                return
+
+            if path == "/api/extract-image":
+                data_url = str(body.get("image_base64") or "")
+                mime = "image/png"
+                if "," in data_url:
+                    hdr, b64_part = data_url.split(",", 1)
+                    if "image/jpeg" in hdr:
+                        mime = "image/jpeg"
+                    elif "image/webp" in hdr:
+                        mime = "image/webp"
+                else:
+                    b64_part = data_url
+                img_bytes = base64.b64decode(b64_part) if b64_part else b""
+                ai_cfg = cfg.get("ai", {})
+                res = extract_schedule_from_image(
+                    img_bytes,
+                    mime_type=mime,
+                    gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                    model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/extract-file":
+                fname = str(body.get("filename") or "")
+                b64_data = str(body.get("data_base64") or "")
+                if "," in b64_data:
+                    b64_data = b64_data.split(",", 1)[1]
+                raw_bytes = base64.b64decode(b64_data) if b64_data else b""
+                parsed = extract_content_from_file(fname, raw_bytes)
+                ai_cfg = cfg.get("ai", {})
+                if parsed["kind"] == "image":
+                    res = extract_schedule_from_image(
+                        parsed["image_bytes"],
+                        mime_type=parsed.get("mime_type", "image/png"),
+                        gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                        model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+                    )
+                else:
+                    res = extract_schedule_items(
+                        parsed.get("text", ""),
+                        gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                        model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+                    )
+                res["filename"] = fname
                 self._send_json(res)
                 return
 

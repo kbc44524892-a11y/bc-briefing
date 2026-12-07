@@ -1,6 +1,7 @@
 # 업무 브리핑(BC 브리핑) 데스크톱 위젯 진입점
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -16,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
     QFile,
     QIODevice,
     QObject,
@@ -284,6 +287,10 @@ class DesktopBridge(QObject):
         self._win.send_clipboard_to_ui()
 
     @Slot()
+    def openSmartFileDialog(self) -> None:
+        self._win.open_smart_file_dialog()
+
+    @Slot()
     def saveBackupWithDialog(self) -> None:
         self._win.save_backup_dialog()
 
@@ -494,8 +501,61 @@ class BriefingWidgetWindow(QWidget):
 
     def send_clipboard_to_ui(self) -> None:
         cb = QApplication.clipboard()
+        if cb is not None:
+            img = cb.image()
+            if not img.isNull():
+                ba = QByteArray()
+                buf = QBuffer(ba)
+                buf.open(QIODevice.OpenModeFlag.WriteOnly)
+                img.save(buf, "PNG")
+                buf.close()
+                b64 = base64.b64encode(bytes(ba)).decode("ascii")
+                data_url = f"data:image/png;base64,{b64}"
+                self._clip_popup.hide()
+                self.show()
+                self.raise_()
+                self.activateWindow()
+                if self.current_mode == "bar":
+                    self.apply_mode("quick")
+                self.web.page().runJavaScript(
+                    f"if (window.receiveCapturedImage) window.receiveCapturedImage({json.dumps(data_url)});"
+                )
+                return
         text = (cb.text() if cb else "").strip()
         self.send_text_to_ui(text)
+
+    def open_smart_file_dialog(self) -> None:
+        default_dir = Path.home() / "Desktop"
+        if not default_dir.exists():
+            default_dir = Path.home()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "스마트 입력 — 문서 또는 이미지 선택",
+            str(default_dir),
+            "지원 파일 (*.pdf *.png *.jpg *.jpeg *.webp *.hwpx *.docx *.txt *.eml);;모든 파일 (*.*)",
+        )
+        if not file_path:
+            return
+        try:
+            p = Path(file_path)
+            raw = p.read_bytes()
+            if len(raw) > 15 * 1024 * 1024:
+                self.web.page().runJavaScript(
+                    f"if (window.showErr) window.showErr({json.dumps('파일 크기는 15MB 이하만 지원합니다.')});"
+                )
+                return
+            b64 = base64.b64encode(raw).decode("ascii")
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            if self.current_mode == "bar":
+                self.apply_mode("quick")
+            self.web.page().runJavaScript(
+                f"if (window.receiveSmartFile) window.receiveSmartFile({json.dumps(p.name)}, {json.dumps(b64)});"
+            )
+        except Exception as e:
+            err = f"파일을 열지 못했습니다: {e}"
+            self.web.page().runJavaScript(f"if (window.showErr) window.showErr({json.dumps(err)});")
 
     def send_text_to_ui(self, text: str) -> None:
         self._clip_popup.hide()

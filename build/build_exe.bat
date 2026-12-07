@@ -10,7 +10,7 @@ if not exist "%VENV_PY%" (
 )
 
 echo [1/5] Installing PyInstaller and Pillow (if needed)...
-"%VENV_PY%" -m pip install --quiet pyinstaller pillow
+"%VENV_PY%" -m pip install --quiet pyinstaller pillow pypdf
 if errorlevel 1 (
     echo [Error] Failed to install PyInstaller.
     pause

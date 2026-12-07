@@ -527,7 +527,7 @@ body.mode-quick .full-only { display: none; }
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 12px);
   left: 50%;
   transform: translateX(-50%);
   background: #1b2028;
@@ -535,7 +535,7 @@ body.mode-quick .full-only { display: none; }
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
-  padding: 3px 7px;
+  padding: 4px 8px;
   border-radius: 6px;
   white-space: nowrap;
   pointer-events: none;
@@ -543,9 +543,22 @@ body.mode-quick .full-only { display: none; }
   transition: opacity .1s;
   z-index: 150;
 }
-[data-tip]:hover::after { opacity: 0.94; }
+[data-tip]:hover::after { opacity: 0.95; }
 [data-tip][data-tip-align="right"]::after { left: auto; right: 0; transform: none; }
 [data-tip][data-tip-align="left"]::after { left: 0; transform: none; }
+/* 서브바 버튼은 위로 띄워 마우스 커서에 가리지 않게 */
+.subbar [data-tip]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+/* 바 모드(높이 58px)에서는 상단 우측 버튼 툴팁을 버튼 왼쪽에 표시 */
+body.mode-bar .topbar .tbtn[data-tip]::after {
+  top: 50%;
+  bottom: auto;
+  left: auto;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+}
 .topbar, .subbar { overflow: visible; }
 .ex-table {
   display: grid;
@@ -560,6 +573,83 @@ body.mode-quick .full-only { display: none; }
 }
 .ex-k { font-weight: 700; color: var(--accent); }
 .ex-v { color: var(--fg); }
+.smart-wrap { position: relative; flex: 0 0 auto; }
+.smart-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 205px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18);
+  padding: 5px;
+  z-index: 160;
+}
+.smart-menu.show { display: flex; flex-direction: column; gap: 2px; }
+.smart-menu button {
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.smart-menu button:hover { background: var(--accent-soft); color: var(--accent); }
+.crop-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0f172a;
+  user-select: none;
+  cursor: crosshair;
+  margin-bottom: 8px;
+}
+.crop-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  pointer-events: none;
+}
+.crop-rect {
+  position: absolute;
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  pointer-events: none;
+  display: none;
+}
+.direct-ta {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+.direct-ta:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+.r-pills { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+.r-pill {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
 .detail-card {
   display: none;
   margin-top: 6px;
@@ -716,7 +806,7 @@ body.mode-quick .full-only { display: none; }
 <body class="mode-bar">
 
 <div class="shell" id="shell">
-  <div class="drop-overlay">여기에 놓으면 스마트 일정 정리 ✨</div>
+  <div class="drop-overlay">여기에 글 · 사진 · 문서(PDF · 한글 · 워드)를 놓으세요 ✨</div>
   <!-- 상단 플로팅 바 (항상 유지) -->
   <div class="topbar">
     <div class="grip" id="drag-grip" data-tip="이동" data-tip-align="left">⋮⋮</div>
@@ -728,16 +818,16 @@ body.mode-quick .full-only { display: none; }
     <button class="tbtn" id="briefing-toggle" type="button" data-tip="브리핑 열기/닫기">
       브리핑 <span class="badge" id="top-badge">0</span>
     </button>
-    <button class="tbtn icon" id="clip-extract-btn" type="button" data-tip="긴 글 추출">✨</button>
-    <button class="tbtn icon" id="opacity-toggle" type="button" data-tip="투명도">◐</button>
+    <div class="smart-wrap">
+      <button class="tbtn icon" id="clip-extract-btn" type="button" data-tip="스마트 입력">✨</button>
+      <div class="smart-menu" id="smart-menu">
+        <button type="button" id="sm-clipboard">📋 클립보드 · 캡처 가져오기</button>
+        <button type="button" id="sm-file">📁 문서 · 사진 파일 열기</button>
+        <button type="button" id="sm-direct">✏️ 여러 줄 직접 입력</button>
+      </div>
+      <input type="file" id="smart-file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.hwpx,.docx,.txt,.md,.eml" hidden>
+    </div>
     <button class="tbtn icon close-btn" id="quit-btn" type="button" data-tip="종료" data-tip-align="right">×</button>
-  </div>
-
-  <!-- 투명도 조절 바 -->
-  <div class="opacity-bar" id="opacity-bar">
-    <span>평소 투명도</span>
-    <input type="range" id="opacity-slider" min="50" max="100" value="88">
-    <span class="opacity-val" id="opacity-val">88%</span>
   </div>
 
   <!-- 펼쳐지는 브리핑 패널 -->
@@ -751,10 +841,18 @@ body.mode-quick .full-only { display: none; }
         <button class="tbtn update-btn" id="update-btn" type="button" title="새 버전 다운로드 및 설치">⬆ 업데이트</button>
         <button class="tbtn" id="expand-toggle" type="button">더 자세히 ⤢</button>
         <button class="tbtn icon" id="refresh-btn" type="button" data-tip="새로고침">↻</button>
+        <button class="tbtn icon" id="opacity-toggle" type="button" data-tip="투명도">◐</button>
         <button class="tbtn icon" id="help-toggle" type="button" data-tip="사용법">?</button>
         <button class="tbtn icon" id="cfg-toggle" type="button" data-tip="설정">⚙</button>
         <button class="tbtn icon" id="collapse-btn" type="button" data-tip="접기" data-tip-align="right">▲</button>
       </div>
+    </div>
+
+    <!-- 투명도 조절 바 (서브바 아래) -->
+    <div class="opacity-bar" id="opacity-bar">
+      <span>평소 투명도</span>
+      <input type="range" id="opacity-slider" min="50" max="100" value="88">
+      <span class="opacity-val" id="opacity-val">88%</span>
     </div>
 
     <div class="scroll-area" id="scroll-area">
@@ -794,7 +892,7 @@ body.mode-quick .full-only { display: none; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.3.1</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.0</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -825,7 +923,7 @@ body.mode-quick .full-only { display: none; }
       </div>
       <div class="help-tabs" id="help-tabs">
         <button class="help-tab active" type="button" data-htab="input">빠른 입력</button>
-        <button class="help-tab" type="button" data-htab="capture">긴 글 넣기</button>
+        <button class="help-tab" type="button" data-htab="capture">✨ 스마트 입력</button>
         <button class="help-tab" type="button" data-htab="briefing">브리핑 · 상세</button>
         <button class="help-tab" type="button" data-htab="agent">백업 · 연동</button>
       </div>
@@ -837,25 +935,42 @@ body.mode-quick .full-only { display: none; }
             <li><b>Ctrl+Enter</b> — 날짜 있으면 캘린더, 없으면 할 일(Tasks)로 바로 등록</li>
             <li>주말 날짜는 <b>직전 근무일</b> 선택 버튼도 함께 뜹니다.</li>
           </ul>
-          <h3>반복 일정 예시</h3>
-          <div class="ex-table">
-            <div class="ex-k">매일 · 평일</div><div class="ex-v"><code>매일 9시 출근 체크</code> · <code>평일 9시 메일 확인</code></div>
-            <div class="ex-k">매주 · 격주</div><div class="ex-v"><code>매주 월 10시 회의</code> · <code>격주 화목 시설 점검</code></div>
-            <div class="ex-k">매달 요일</div><div class="ex-v"><code>매달 첫째 셋째 월화 보고</code> · <code>매달 마지막 금요일 정산</code></div>
-            <div class="ex-k">매달 날짜</div><div class="ex-v"><code>매달 말일 마감</code> · <code>매달 25일 확인</code></div>
+          <h3>반복 일정</h3>
+          <div style="font-size:12px;color:var(--muted);">입력창에 아래 표현을 함께 적으면 구글 캘린더 반복 일정으로 저장됩니다.</div>
+          <div class="r-pills">
+            <span class="r-pill">매일</span>
+            <span class="r-pill">평일</span>
+            <span class="r-pill">매주 월</span>
+            <span class="r-pill">격주 화목</span>
+            <span class="r-pill">매달 첫째·셋째 월화</span>
+            <span class="r-pill">매달 마지막 금</span>
+            <span class="r-pill">매달 말일</span>
+            <span class="r-pill">매달 25일</span>
           </div>
-          <div class="help-card">반복 표현을 적으면 입력창에 <b>🔁 배지</b>가 미리 뜨고, 구글 캘린더 반복 일정으로 저장됩니다.</div>
+          <div class="help-card">예) <b>매주 월 10시 회의</b> → 입력창에 <b>🔁 배지</b>가 뜨고 반복 일정으로 등록됩니다.</div>
         </div>
 
         <div class="help-pane" data-hpane="capture">
-          <h3>긴 글 넣기 (4가지 중 편한 방법 사용)</h3>
+          <div class="help-card" style="margin-top:0;margin-bottom:10px;background:var(--accent-soft);border-color:#c5dcf2;color:var(--accent);font-weight:600;">
+            글 · 화면 캡처 · 문서 파일, 무엇이든 대충 넣으면 일정으로 정리해 드립니다.
+          </div>
+          <h3>✨ 버튼을 열지 않고 바로 넣기 (아래 중 편한 방법 하나)</h3>
           <ul>
-            <li><b>Ctrl+C 두 번</b> — 복사 후 빠르게 한 번 더 누르기</li>
-            <li><b>드래그</b> — 글을 끌어 위젯 위에 놓기</li>
-            <li><b>붙여넣기</b> — 입력창에 여러 줄 붙여넣기</li>
-            <li><b>커서 옆 버튼</b> — 날짜·업무 키워드가 있는 글을 복사하면 자동 표시 (⚙에서 끄기 가능)</li>
+            <li><b>글 복사 후 Ctrl+C 한 번 더</b> — 빠르게 두 번 복사하면 바로 추출</li>
+            <li><b>위젯 위로 드래그 앤 드롭</b> — 긴 글은 물론 <b>PDF · 사진 · 한글(.hwpx) · 워드(.docx) · 메모(.txt)</b> 파일을 ✨ 창을 열지 않고 위젯 위에 바로 놓아도 동작합니다.</li>
+            <li><b>상단 입력창에 Ctrl+V</b> — 여러 줄 글이나 <b>PrtSc 캡처</b>를 바로 붙여넣기</li>
+            <li><b>커서 옆 버튼</b> — 일정이 담긴 글을 복사하면 마우스 옆에 자동 표시 (⚙에서 끄기 가능)</li>
           </ul>
-          <div class="help-card">대상·기간·방법·링크가 길게 적힌 안내문은 쪼개지 않고 <b>1건으로 묶어</b> 링크와 본문을 상세에 담아둡니다.</div>
+          <h3>✨ 버튼으로 넣기 (메뉴에서 선택)</h3>
+          <ul>
+            <li><b>클립보드 · 캡처 가져오기</b> — 방금 복사한 글이나 PrtSc 캡처를 불러옵니다. 전체 화면 캡처는 미리보기에서 필요한 부분만 드래그해 자른 뒤 추출할 수 있습니다.</li>
+            <li><b>문서 · 사진 파일 열기</b> — 탐색기에서 PDF · 사진 · .hwpx · .docx · .txt 선택</li>
+            <li><b>여러 줄 직접 입력</b> — 여러 건의 메모나 긴 글을 직접 적어 한 번에 추출</li>
+          </ul>
+          <div class="help-card">
+            긴 안내문은 쪼개지 않고 <b>1건으로 묶어</b> 링크와 본문을 상세에 담아둡니다.<br>
+            기본으로도 동작하지만, 복잡한 공문·표·캡처는 <b>⚙에 Gemini API 키</b>를 연결하면 훨씬 정확합니다.
+          </div>
         </div>
 
         <div class="help-pane" data-hpane="briefing">
@@ -1843,7 +1958,6 @@ document.getElementById("opacity-toggle").onclick = ()=>{
   const bar = document.getElementById("opacity-bar");
   const willShow = !bar.classList.contains("show");
   bar.classList.toggle("show", willShow);
-  if(MODE === "bar" && bridge) bridge.setBarHeight(willShow ? 98 : 58);
 };
 document.getElementById("opacity-slider").addEventListener("input", (e)=>{
   const pct = Number(e.target.value);
@@ -1960,7 +2074,7 @@ window.receiveCapturedText = async function(text) {
         '<div style="font-size:12px;color:var(--muted);">카톡·메일·문서에서 텍스트를 <b>Ctrl+C 두 번</b> 누르거나 위젯에 끌어다 놓아 주세요. 복사 후 <b>✨</b> 버튼을 눌러도 됩니다.</div>' +
       '</div>';
     const btn = document.getElementById("cap-close-empty");
-    if (btn) btn.onclick = () => { area.innerHTML = ""; };
+    if (btn) btn.onclick = () => { area.innerHTML = ""; document.getElementById("clip-extract-btn").classList.remove("active"); };
     return;
   }
 
@@ -1997,16 +2111,16 @@ window.receiveCapturedText = async function(text) {
         '<div class="err" style="margin:0;">' + esc(e.message || String(e)) + '</div>' +
       '</div>';
     const btn = document.getElementById("cap-close-err");
-    if (btn) btn.onclick = () => { area.innerHTML = ""; };
+    if (btn) btn.onclick = () => { area.innerHTML = ""; document.getElementById("clip-extract-btn").classList.remove("active"); };
   }
 };
 
 function renderCaptureCard() {
   const area = document.getElementById("capture-area");
   if (!CAP_STATE) { area.innerHTML = ""; return; }
-  const engLabel = CAP_STATE.engine === "gemini" ? "Gemini AI 정제" : "기본 규칙 추출";
+  const engLabel = CAP_STATE.engine === "gemini-vision" ? "Gemini AI 이미지 인식" : (CAP_STATE.engine === "gemini" ? "Gemini AI 정제" : (CAP_STATE.engine === "ocr" ? "Windows 문자 인식" : "기본 규칙 추출"));
   const warnHtml = CAP_STATE.warning ? '<div class="cap-warn">' + esc(CAP_STATE.warning) + '</div>' : '';
-  const aiTip = CAP_STATE.engine !== "gemini"
+  const aiTip = (CAP_STATE.engine !== "gemini" && CAP_STATE.engine !== "gemini-vision")
     ? '<span class="cap-hint">⚙ 설정에 Gemini 키 입력 시 AI 정제 사용</span>'
     : '<span class="cap-hint">내용 수정 후 바로 등록 가능</span>';
 
@@ -2046,7 +2160,7 @@ function renderCaptureCard() {
       '</div>' +
     '</div>';
 
-  const closeFn = () => { CAP_STATE = null; area.innerHTML = ""; };
+  const closeFn = () => { CAP_STATE = null; area.innerHTML = ""; document.getElementById("clip-extract-btn").classList.remove("active"); };
   document.getElementById("cap-cancel-top").onclick = closeFn;
   document.getElementById("cap-cancel-btn").onclick = closeFn;
   document.getElementById("cap-commit-btn").onclick = commitCapturedItems;
@@ -2092,6 +2206,7 @@ async function commitCapturedItems() {
     }
     CAP_STATE = null;
     area.innerHTML = "";
+    document.getElementById("clip-extract-btn").classList.remove("active");
     showToast(okCount + "건 등록 완료");
     await Promise.all([loadCalendar(), loadTasks()]);
     render();
@@ -2102,7 +2217,213 @@ async function commitCapturedItems() {
   }
 }
 
-document.getElementById("clip-extract-btn").onclick = async () => {
+/* ---------- ✨ 스마트 입력 메뉴 · 이미지 자르기 · 파일 추출 · 직접 입력 ---------- */
+const smartMenu = document.getElementById("smart-menu");
+const smartBtn = document.getElementById("clip-extract-btn");
+
+function closeSmartMenu() {
+  smartMenu.classList.remove("show");
+}
+
+function applyExtractedResult(res, fallbackRaw) {
+  CAP_STATE = {
+    raw: res.raw || fallbackRaw || "",
+    engine: res.engine || "rule",
+    warning: res.warning || "",
+    items: (res.items || []).map((it) => ({
+      checked: true,
+      title: it.title || "",
+      date: it.date || "",
+      time: it.time || "",
+      memo: it.memo || "",
+      target: it.target || (it.date ? "calendar" : "task")
+    }))
+  };
+  if (!CAP_STATE.items.length) {
+    const rawTxt = String(CAP_STATE.raw || fallbackRaw || "").trim();
+    CAP_STATE.items.push({ checked: true, title: rawTxt.slice(0, 60) || "새 일정", date: "", time: "", memo: rawTxt, target: "task" });
+  }
+  renderCaptureCard();
+}
+
+window.receiveCapturedImage = function(dataUrl) {
+  closeSmartMenu();
+  if (MODE === "bar") setMode("quick");
+  const area = document.getElementById("capture-area");
+  area.innerHTML =
+    '<div class="capture-card">' +
+      '<div class="cap-head">' +
+        '<div class="cap-title">🖼 캡처 · 이미지 일정 추출</div>' +
+        '<button class="btn ghost" type="button" id="img-cap-close">닫기</button>' +
+      '</div>' +
+      '<div style="font-size:11.5px;color:var(--muted);margin-bottom:6px;">전체 화면이면 이미지 위를 드래그해 필요한 부분만 잘라낼 수 있습니다.</div>' +
+      '<div class="crop-stage" id="crop-stage"><img id="crop-img" src="' + esc(dataUrl) + '" alt="캡처 미리보기"><div class="crop-rect" id="crop-rect"></div></div>' +
+      '<div class="cap-actions">' +
+        '<button class="btn accent" type="button" id="img-extract-go">일정 추출</button>' +
+        '<button class="btn ghost" type="button" id="img-crop-reset" style="display:none;">선택 해제</button>' +
+        '<span class="cap-hint" id="img-crop-hint">그대로 추출하거나 영역을 드래그하세요</span>' +
+      '</div>' +
+    '</div>';
+
+  const stage = document.getElementById("crop-stage");
+  const img = document.getElementById("crop-img");
+  const rectEl = document.getElementById("crop-rect");
+  const resetBtn = document.getElementById("img-crop-reset");
+  const hintEl = document.getElementById("img-crop-hint");
+  let dragStart = null, cropBox = null;
+
+  stage.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const br = img.getBoundingClientRect();
+    dragStart = { x: Math.max(0, Math.min(br.width, e.clientX - br.left)), y: Math.max(0, Math.min(br.height, e.clientY - br.top)) };
+    cropBox = null;
+    rectEl.style.display = "block";
+    rectEl.style.left = dragStart.x + "px";
+    rectEl.style.top = dragStart.y + "px";
+    rectEl.style.width = "0px";
+    rectEl.style.height = "0px";
+  });
+  window.addEventListener("mousemove", function onMove(e) {
+    if (!dragStart) return;
+    const br = img.getBoundingClientRect();
+    const cx = Math.max(0, Math.min(br.width, e.clientX - br.left));
+    const cy = Math.max(0, Math.min(br.height, e.clientY - br.top));
+    const x = Math.min(dragStart.x, cx), y = Math.min(dragStart.y, cy);
+    const w = Math.abs(cx - dragStart.x), h = Math.abs(cy - dragStart.y);
+    rectEl.style.left = x + "px";
+    rectEl.style.top = y + "px";
+    rectEl.style.width = w + "px";
+    rectEl.style.height = h + "px";
+    cropBox = (w >= 16 && h >= 16) ? { x, y, w, h, dispW: br.width, dispH: br.height } : null;
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragStart) return;
+    dragStart = null;
+    if (cropBox) {
+      resetBtn.style.display = "inline-block";
+      hintEl.textContent = "선택한 영역만 잘라서 추출합니다.";
+    } else {
+      rectEl.style.display = "none";
+    }
+  });
+  resetBtn.onclick = () => {
+    cropBox = null;
+    rectEl.style.display = "none";
+    resetBtn.style.display = "none";
+    hintEl.textContent = "그대로 추출하거나 영역을 드래그하세요";
+  };
+  document.getElementById("img-cap-close").onclick = () => {
+    area.innerHTML = "";
+    smartBtn.classList.remove("active");
+  };
+  document.getElementById("img-extract-go").onclick = async () => {
+    let sendUrl = dataUrl;
+    if (cropBox && img.naturalWidth && cropBox.dispW) {
+      const sx = Math.round(cropBox.x * (img.naturalWidth / cropBox.dispW));
+      const sy = Math.round(cropBox.y * (img.naturalHeight / cropBox.dispH));
+      const sw = Math.max(1, Math.round(cropBox.w * (img.naturalWidth / cropBox.dispW)));
+      const sh = Math.max(1, Math.round(cropBox.h * (img.naturalHeight / cropBox.dispH)));
+      const cv = document.createElement("canvas");
+      cv.width = sw; cv.height = sh;
+      cv.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      sendUrl = cv.toDataURL("image/png");
+    }
+    area.innerHTML =
+      '<div class="capture-card">' +
+        '<div class="cap-head"><div class="cap-title">✨ 이미지 분석 중...</div></div>' +
+        '<div style="font-size:12px;color:var(--muted);">이미지에서 일정과 마감일을 읽고 있습니다.</div>' +
+      '</div>';
+    try {
+      const res = await apiPost("/api/extract-image", { image_base64: sendUrl });
+      applyExtractedResult(res, "(이미지 추출)");
+    } catch (err) {
+      area.innerHTML =
+        '<div class="capture-card">' +
+          '<div class="cap-head"><div class="cap-title">이미지 분석 실패</div>' +
+          '<button class="btn ghost" type="button" id="img-err-close">닫기</button></div>' +
+          '<div class="err" style="margin:0;">' + esc(err.message || String(err)) + '</div>' +
+        '</div>';
+      const b = document.getElementById("img-err-close");
+      if (b) b.onclick = () => { area.innerHTML = ""; smartBtn.classList.remove("active"); };
+    }
+  };
+};
+
+window.receiveSmartFile = async function(filename, dataB64) {
+  closeSmartMenu();
+  if (MODE === "bar") setMode("quick");
+  const lower = String(filename || "").toLowerCase();
+  if (/\.(png|jpe?g|webp|bmp)$/.test(lower)) {
+    const mime = /\.jpe?g$/.test(lower) ? "image/jpeg" : (/\.webp$/.test(lower) ? "image/webp" : "image/png");
+    const url = dataB64.startsWith("data:") ? dataB64 : ("data:" + mime + ";base64," + dataB64);
+    window.receiveCapturedImage(url);
+    return;
+  }
+  const area = document.getElementById("capture-area");
+  area.innerHTML =
+    '<div class="capture-card">' +
+      '<div class="cap-head"><div class="cap-title">📄 ' + esc(filename) + ' 분석 중...</div></div>' +
+      '<div style="font-size:12px;color:var(--muted);">문서에서 일정과 할 일을 정리하고 있습니다.</div>' +
+    '</div>';
+  try {
+    const res = await apiPost("/api/extract-file", { filename, data_base64: dataB64 });
+    applyExtractedResult(res, filename);
+  } catch (err) {
+    area.innerHTML =
+      '<div class="capture-card">' +
+        '<div class="cap-head"><div class="cap-title">파일 분석 실패</div>' +
+        '<button class="btn ghost" type="button" id="file-err-close">닫기</button></div>' +
+        '<div class="err" style="margin:0;">' + esc(err.message || String(err)) + '</div>' +
+      '</div>';
+    const b = document.getElementById("file-err-close");
+    if (b) b.onclick = () => { area.innerHTML = ""; smartBtn.classList.remove("active"); };
+  }
+};
+
+function openDirectSmartInput() {
+  closeSmartMenu();
+  if (MODE === "bar") setMode("quick");
+  const area = document.getElementById("capture-area");
+  area.innerHTML =
+    '<div class="capture-card">' +
+      '<div class="cap-head">' +
+        '<div class="cap-title">✏️ 여러 줄 직접 입력</div>' +
+        '<button class="btn ghost" type="button" id="dir-close">닫기</button>' +
+      '</div>' +
+      '<textarea class="direct-ta" id="dir-ta" placeholder="여러 줄 메모를 적거나 긴 글·캡처(Ctrl+V)를 붙여넣으세요."></textarea>' +
+      '<div class="cap-actions">' +
+        '<button class="btn accent" type="button" id="dir-go">일정 추출</button>' +
+        '<button class="btn ghost" type="button" id="dir-cb">클립보드 불러오기</button>' +
+      '</div>' +
+    '</div>';
+  const ta = document.getElementById("dir-ta");
+  ta.focus();
+  ta.addEventListener("paste", (e) => {
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for (const it of items) {
+      if (it.type && it.type.startsWith("image/")) {
+        e.preventDefault();
+        const blob = it.getAsFile();
+        if (blob) {
+          const r = new FileReader();
+          r.onload = () => window.receiveCapturedImage(String(r.result || ""));
+          r.readAsDataURL(blob);
+        }
+        return;
+      }
+    }
+  });
+  document.getElementById("dir-close").onclick = () => { area.innerHTML = ""; smartBtn.classList.remove("active"); };
+  document.getElementById("dir-go").onclick = () => {
+    const txt = ta.value.trim();
+    if (!txt) { showToast("내용을 입력해 주세요."); return; }
+    window.receiveCapturedText(txt);
+  };
+  document.getElementById("dir-cb").onclick = () => triggerSmartClipboard();
+}
+
+async function triggerSmartClipboard() {
+  closeSmartMenu();
   if (bridge && bridge.captureClipboard) {
     bridge.captureClipboard();
   } else if (navigator.clipboard && navigator.clipboard.readText) {
@@ -2113,15 +2434,53 @@ document.getElementById("clip-extract-btn").onclick = async () => {
       window.receiveCapturedText("");
     }
   }
+}
+
+smartBtn.onclick = (e) => {
+  e.stopPropagation();
+  const area = document.getElementById("capture-area");
+  if (area && area.innerHTML.trim() && !smartMenu.classList.contains("show")) {
+    CAP_STATE = null;
+    area.innerHTML = "";
+    smartBtn.classList.remove("active");
+    return;
+  }
+  if (MODE === "bar") setMode("quick");
+  const willShow = !smartMenu.classList.contains("show");
+  smartMenu.classList.toggle("show", willShow);
+  smartBtn.classList.toggle("active", willShow);
 };
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".smart-wrap")) closeSmartMenu();
+});
+
+document.getElementById("sm-clipboard").onclick = () => triggerSmartClipboard();
+document.getElementById("sm-file").onclick = () => {
+  closeSmartMenu();
+  if (bridge && bridge.openSmartFileDialog) {
+    bridge.openSmartFileDialog();
+  } else {
+    document.getElementById("smart-file-input").click();
+  }
+};
+document.getElementById("sm-direct").onclick = () => openDirectSmartInput();
+
+document.getElementById("smart-file-input").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => window.receiveSmartFile(file.name, String(r.result || ""));
+  r.readAsDataURL(file);
+});
 
 document.getElementById("quit-btn").onclick = () => {
   if (bridge && bridge.quitApp) bridge.quitApp();
   else window.close();
 };
 
-
-/* ---------- 드래그 앤 드롭 & 긴 글 붙여넣기 자동 감지 ---------- */
+/* ---------- 드래그 앤 드롭 (글 · PDF · 사진 · 한글 · 워드) & 붙여넣기(글 · 캡처) ---------- */
 const shellEl = document.getElementById("shell");
 let dragDepth = 0;
 shellEl.addEventListener("dragenter", (e) => {
@@ -2141,12 +2500,38 @@ shellEl.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0;
   shellEl.classList.remove("drag-over");
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (files && files.length > 0) {
+    const file = files[0];
+    if (file.size > 15 * 1024 * 1024) {
+      showErr("파일 크기는 15MB 이하만 지원합니다.");
+      return;
+    }
+    const r = new FileReader();
+    r.onload = () => window.receiveSmartFile(file.name, String(r.result || ""));
+    r.readAsDataURL(file);
+    return;
+  }
   const txt = (e.dataTransfer && e.dataTransfer.getData("text/plain")) || "";
   if (txt.trim()) window.receiveCapturedText(txt);
 });
 
 document.getElementById("note-input").addEventListener("paste", (e) => {
-  const txt = ((e.clipboardData || window.clipboardData) && (e.clipboardData || window.clipboardData).getData("text")) || "";
+  const cd = e.clipboardData || window.clipboardData;
+  const items = (cd && cd.items) || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith("image/")) {
+      e.preventDefault();
+      const blob = it.getAsFile();
+      if (blob) {
+        const r = new FileReader();
+        r.onload = () => window.receiveCapturedImage(String(r.result || ""));
+        r.readAsDataURL(blob);
+      }
+      return;
+    }
+  }
+  const txt = (cd && cd.getData("text")) || "";
   if (txt.includes("\n") || txt.trim().length >= 45) {
     e.preventDefault();
     window.receiveCapturedText(txt);
