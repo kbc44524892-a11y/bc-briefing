@@ -247,14 +247,31 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
         nonlocal clean
         clean = clean.replace(frag, " ", 1)
 
-    # 기간 표현(~ 12월 20일, ~ 12/20)이 있으면 마감일(뒤 날짜)을 우선 사용
-    m_range = re.search(r"~\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
+    # 기간 표현(~ 2026. 12. 20., ~ 12월 20일, ~ 12/20, ~ 12. 20.)이 있으면 마감일(뒤 날짜) 우선
+    m_range = re.search(r"~\s*(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?", clean)
     if m_range:
-        dt_iso = _nearest_md(today, int(m_range.group(1)), int(m_range.group(2)))
-    else:
-        m_range = re.search(r"~\s*(\d{1,2})\s*/\s*(\d{1,2})(?!\d)", clean)
+        try:
+            dt_iso = date(int(m_range.group(1)), int(m_range.group(2)), int(m_range.group(3))).isoformat()
+        except ValueError:
+            pass
+    if not dt_iso:
+        m_range = re.search(r"~\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
         if m_range:
             dt_iso = _nearest_md(today, int(m_range.group(1)), int(m_range.group(2)))
+    if not dt_iso:
+        m_range = re.search(r"~\s*(\d{1,2})\s*[./]\s*(\d{1,2})\.?(?!\d)", clean)
+        if m_range:
+            dt_iso = _nearest_md(today, int(m_range.group(1)), int(m_range.group(2)))
+
+    # 공문서 정식 날짜 (2026. 12. 18. / 2026-12-18 / 2026/12/18)
+    if not dt_iso:
+        m_full = re.search(r"(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?", clean)
+        if m_full:
+            try:
+                dt_iso = date(int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3))).isoformat()
+                cut(m_full.group(0))
+            except ValueError:
+                pass
 
     if not dt_iso:
         m = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
@@ -262,7 +279,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
             dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
             cut(m.group(0))
         else:
-            m = re.search(r"(\d{1,2})\s*/\s*(\d{1,2})(?!\d)", clean)
+            m = re.search(r"(?<!\d)(\d{1,2})\s*[./]\s*(\d{1,2})\.?(?!\d)", clean)
             if m:
                 dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
                 cut(m.group(0))
@@ -331,11 +348,116 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
     return dt_iso, tm_str, clean
 
 
+def _strip_past_tense_dates(text: str) -> str:
+    """'지난주', '어제', '작년' 등 과거 언급 구절의 날짜 오인식 방지."""
+    t = re.sub(r"(?:지난\s*(?:주|달|월)|저번\s*주|어제|그제|작년|전년도)[^\n,.!?]{0,18}", " ", text)
+    return t
+
+
+def _clean_colloquial_title(raw: str) -> str:
+    """구어체 카톡·메신저 문장에서 앞쪽 인사·호칭과 뒤쪽 부탁 어미를 정리해 핵심 업무명 추출."""
+    t = re.sub(r"\s+", " ", (raw or "")).strip()
+    # 앞쪽 인사말·호칭 제거 (반복 적용)
+    lead_patterns = [
+        r"^(?:안녕하세요|안녕하십니까|수고하십니다|수고하세요|고생하십니다|감사합니다|죄송합니다|실례합니다)[!.,~\s]*",
+        r"^(?:[가-힣]{1,4}\s*)?(?:과장님|팀장님|부장님|차장님|대리님|주임님|주무관님|선생님|교수님|실장님|국장님|원장님|소장님|계장님|담당자님|님)[!,~:\s]*",
+        r"^(?:저|저는)\s+[가-힣]{1,5}(?:입니다|예요|에요|인데요|인데)[!.,~\s]*",
+        r"^(?:다름이\s*아니라|혹시|저기|그런데|근데|참고로|우선|먼저|아까|방금|조금\s*전(?:에)?|이전(?:에)?)\s*",
+        r"^(?:회의\s*때|통화\s*때|전화(?:로)?|메일(?:로)?|카톡(?:으로)?|메신저(?:로)?)\s*(?:말씀하신|얘기한|이야기한|공유드린|전달드린|부탁드린)\s*",
+    ]
+    for _ in range(4):
+        prev = t
+        for pat in lead_patterns:
+            t = re.sub(pat, "", t).strip()
+        if t == prev:
+            break
+
+    # 뒤쪽 구어체 부탁/마무리 어미 정리 (2회 적용)
+    for _ in range(2):
+        t = re.sub(
+        r"(?:건인데요|건인데|관련해서요|관련해서|관련입니다|부탁드립니다|부탁드려요|부탁해요|부탁합니다|"
+        r"해주시면\s*감사하겠습니다|해주시면\s*좋겠습니다|해\s*주세요|해주세요|주시면\s*감사하겠습니다|"
+        r"확인\s*부탁드립니다|확인\s*부탁드려요|공유\s*부탁드립니다|회신\s*부탁드립니다|"
+        r"전달\s*부탁드립니다|참고\s*부탁드립니다|바랍니다|요청드립니다|요청합니다)[!.,~\s]*$",
+        "",
+            t,
+        ).strip(" ,.-—·•:;")
+
+    # 너무 길면 첫 절/문장 기준으로 자연스럽게 압축
+    if len(t) > 45:
+        parts = re.split(r"[.!?]|,\s+|\s+(?:그래서|그런데|그리고|또한|아울러)\s+", t)
+        cand = next((p.strip() for p in parts if len(p.strip()) >= 4), t)
+        t = cand[:42].rstrip(" ,.-—·•") + ("..." if len(cand) > 42 else "")
+    return t
+
+
+def _strip_official_footer(lines: list[str]) -> list[str]:
+    """공문서 '끝.' 이후의 발신기관·기안자·연락처 푸터 제거."""
+    out: list[str] = []
+    for ln in lines:
+        if re.match(r"^끝\.?$", ln.strip()):
+            break
+        out.append(ln)
+    return out or lines
+
+
+def _extract_official_doc(lines: list[str], full_text: str, today: date) -> dict[str, Any] | None:
+    """공문서(수신/제목/시행/관련/제출기한/끝.) 전용 고정밀 파서."""
+    joined = "\n".join(lines)
+    doc_hits = len(re.findall(r"(?:^|\n)\s*(?:수\s*신|제\s*목|시\s*행|관\s*련|협\s*조|붙\s*임|제출\s*기한|회신\s*기한)", joined))
+    if doc_hits < 2 and not re.search(r"(?:^|\n)\s*제\s*목\s*[:\s]", joined):
+        return None
+
+    body_lines = _strip_official_footer(lines)
+    title = ""
+    for ln in body_lines:
+        m = re.match(r"^제\s*목\s*[:：]?\s*(.+)$", ln)
+        if m:
+            title = m.group(1).strip()
+            break
+    if not title:
+        for ln in body_lines:
+            if not re.match(r"^(?:수\s*신|경\s*유|시\s*행|접\s*수|관\s*련|협\s*조|우\s*\d)", ln):
+                title = ln
+                break
+
+    # 마감/제출기한/일시 라인을 최우선으로 날짜 추출 (수신/시행/관련 헤더 날짜 무시)
+    dt_iso, tm_str = None, None
+    priority_lines = [
+        ln for ln in body_lines
+        if re.search(r"(?:제출\s*기한|회신\s*기한|마감\s*일?|접수\s*기간|신청\s*기간|교육\s*일시|회의\s*일시|행사\s*일시|일\s*시|기\s*한|기\s*간|까지)", ln)
+        and not re.match(r"^(?:수\s*신|시\s*행|접\s*수|관\s*련|협\s*조)", ln)
+    ]
+    for ln in priority_lines:
+        d, t, _ = _extract_datetime_from_text(_strip_past_tense_dates(ln), today)
+        if d:
+            dt_iso, tm_str = d, t
+            break
+
+    if not dt_iso:
+        non_header = [
+            ln for ln in body_lines
+            if not re.match(r"^(?:수\s*신|경\s*유|시\s*행|접\s*수|관\s*련|협\s*조|붙\s*임|우\s*\d)", ln)
+        ]
+        dt_iso, tm_str, _ = _extract_datetime_from_text(_strip_past_tense_dates("\n".join(non_header)), today)
+
+    title = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림|재안내)[\]\)]?\s*", "", title).strip()
+    title = title[:55].rstrip(" .:-") or body_lines[0][:55]
+    return {
+        "title": title,
+        "date": dt_iso,
+        "time": tm_str,
+        "memo": "\n".join(body_lines).strip(),
+        "target": "calendar" if dt_iso else "task",
+    }
+
+
 def _parse_single_rule(text: str, today: date) -> dict[str, Any]:
-    dt_iso, tm_str, clean = _extract_datetime_from_text(text, today)
-    title = clean or text.strip()[:80]
-    if len(title) > 80:
-        title = title[:77].rstrip() + "..."
+    dt_iso, tm_str, clean = _extract_datetime_from_text(_strip_past_tense_dates(text), today)
+    polished = _clean_colloquial_title(clean)
+    title = polished or clean or text.strip()[:60]
+    if len(title) > 60:
+        title = title[:57].rstrip() + "..."
     return {
         "title": title,
         "date": dt_iso,
@@ -365,18 +487,25 @@ def _extract_rule_based(text: str, today: date) -> list[dict[str, Any]]:
     if not raw_lines:
         return []
 
-    # 10줄짜리 개조식 공지/안내문은 여러 할 일로 쪼개지 않고 1건으로 묶고 링크·방법을 메모에 보존
+    # 1) 공문서 구조 우선 판별 (수신/제목/시행/제출기한/끝.)
+    official = _extract_official_doc(raw_lines, text, today)
+    if official:
+        return [official]
+
+    # 2) 개조식 공지/안내문은 여러 할 일로 쪼개지 않고 1건으로 묶고 링크·방법을 메모에 보존
     if _looks_like_single_notice(raw_lines, text):
-        first = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림)[\]\)]?\s*", "", raw_lines[0]).strip()
+        body_lines = _strip_official_footer(raw_lines)
+        first = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림)[\]\)]?\s*", "", body_lines[0]).strip()
         first = re.sub(r"^(?:[\-\*\•]\s*|\d+[\.\)]\s*)", "", first).strip()
-        dt_iso, tm_str, _ = _extract_datetime_from_text(text, today)
-        title = first[:60].rstrip(" .:-") or raw_lines[0][:60]
+        first = _clean_colloquial_title(first) or first
+        dt_iso, tm_str, _ = _extract_datetime_from_text(_strip_past_tense_dates("\n".join(body_lines)), today)
+        title = first[:55].rstrip(" .:-") or body_lines[0][:55]
         return [
             {
                 "title": title,
                 "date": dt_iso,
                 "time": tm_str,
-                "memo": text.strip(),
+                "memo": "\n".join(body_lines).strip(),
                 "target": "calendar" if dt_iso else "task",
             }
         ]
@@ -425,6 +554,44 @@ def _normalize_extracted_items(raw_items: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _build_ssl_context():
+    import ssl
+    try:
+        import certifi  # type: ignore
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _parse_gemini_json_response(data: dict[str, Any]) -> Any:
+    cands = data.get("candidates") or []
+    if not cands:
+        raise ValueError("응답 후보가 비어 있습니다.")
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    txt_chunks = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")]
+    txt = "".join(txt_chunks).strip()
+    if not txt:
+        txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+    # 마크다운 코드펜스 제거
+    txt = re.sub(r"^```(?:json)?\s*", "", txt)
+    txt = re.sub(r"\s*```$", "", txt).strip()
+    return json.loads(txt)
+
+
+def _format_gemini_http_error(e: urllib.error.HTTPError) -> str:
+    detail = ""
+    try:
+        raw = e.read().decode("utf-8", errors="ignore")
+        err_obj = json.loads(raw).get("error") or {}
+        msg = (err_obj.get("message") or "").strip()
+        status = (err_obj.get("status") or "").strip()
+        if msg:
+            detail = f" · {status}: {msg[:90]}" if status else f" · {msg[:90]}"
+    except Exception:
+        pass
+    return f"HTTP {e.code}{detail}"
+
+
 def extract_schedule_items(
     text: str,
     gemini_api_key: str = "",
@@ -456,13 +623,16 @@ def extract_schedule_items(
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{urllib.parse.quote(model or DEFAULT_GEMINI_MODEL)}:generateContent?key={urllib.parse.quote(key)}"
         )
+        gen_cfg: dict[str, Any] = {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        }
+        if "2.5" in (model or DEFAULT_GEMINI_MODEL):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         payload = json.dumps(
             {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.1,
-                    "responseMimeType": "application/json",
-                },
+                "generationConfig": gen_cfg,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -472,18 +642,17 @@ def extract_schedule_items(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=25, context=_build_ssl_context()) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            txt = data["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(txt)
+            parsed = _parse_gemini_json_response(data)
             items = _normalize_extracted_items(parsed.get("items") if isinstance(parsed, dict) else parsed)
             if items:
                 return {"engine": "gemini", "items": items, "raw": cleaned}
         except urllib.error.HTTPError as e:
-            warn = f"Gemini API 오류(HTTP {e.code})로 기본 규칙 추출을 사용했습니다."
+            warn = f"Gemini API 오류({_format_gemini_http_error(e)}) → 기본 규칙 추출을 사용했습니다."
             return {"engine": "rule", "items": _extract_rule_based(cleaned, today), "raw": cleaned, "warning": warn}
         except Exception as e:
-            warn = f"Gemini 호출 실패({e})로 기본 규칙 추출을 사용했습니다."
+            warn = f"Gemini 호출 실패({e}) → 기본 규칙 추출을 사용했습니다."
             return {"engine": "rule", "items": _extract_rule_based(cleaned, today), "raw": cleaned, "warning": warn}
 
     return {
@@ -590,10 +759,11 @@ def extract_schedule_from_image(
                         ]
                     }
                 ],
-                "generationConfig": {
-                    "temperature": 0.1,
-                    "responseMimeType": "application/json",
-                },
+                "generationConfig": (
+                    {"temperature": 0.1, "responseMimeType": "application/json", "thinkingConfig": {"thinkingBudget": 0}}
+                    if "2.5" in (model or DEFAULT_GEMINI_MODEL)
+                    else {"temperature": 0.1, "responseMimeType": "application/json"}
+                ),
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -603,17 +773,16 @@ def extract_schedule_from_image(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=30, context=_build_ssl_context()) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            txt = data["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(txt)
+            parsed = _parse_gemini_json_response(data)
             items = _normalize_extracted_items(parsed.get("items") if isinstance(parsed, dict) else parsed)
             if items:
                 return {"engine": "gemini-vision", "items": items, "raw": "(이미지에서 AI 추출 완료)"}
         except urllib.error.HTTPError as e:
-            warning = f"Gemini Vision 오류(HTTP {e.code})로 Windows 내장 문자 인식을 사용했습니다."
+            warning = f"Gemini Vision 오류({_format_gemini_http_error(e)}) → Windows 내장 문자 인식을 사용했습니다."
         except Exception as e:
-            warning = f"Gemini Vision 호출 실패({e})로 Windows 내장 문자 인식을 사용했습니다."
+            warning = f"Gemini Vision 호출 실패({e}) → Windows 내장 문자 인식을 사용했습니다."
 
     ocr_text = ocr_image_windows(image_bytes)
     if not ocr_text:
@@ -971,5 +1140,15 @@ class GoogleTasksClient:
                 tasklist=self.tasklist_id,
                 task=tid,
                 body={"status": "completed"},
+            ).execute()
+        return {"ok": True}
+
+    def uncomplete_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
+        svc = self._service()
+        for tid in inp.get("ids", []):
+            svc.tasks().patch(
+                tasklist=self.tasklist_id,
+                task=tid,
+                body={"status": "needsAction", "completed": None},
             ).execute()
         return {"ok": True}

@@ -24,6 +24,7 @@ from src.config import (
     get_bundle_dir,
     get_effective_version,
     get_hotpatch_dir,
+    has_active_hotpatch,
     load_config,
     save_config,
 )
@@ -48,9 +49,10 @@ BRIEFING_PORT = 18766
 _SERVER_LOCK = threading.Lock()
 _SERVER_INSTANCE: ThreadingHTTPServer | None = None
 def _resolve_ui_path() -> Path:
-    hp = get_hotpatch_dir() / "briefing_ui.html"
-    if hp.exists():
-        return hp
+    if has_active_hotpatch():
+        hp = get_hotpatch_dir() / "briefing_ui.html"
+        if hp.exists():
+            return hp
     return get_bundle_dir() / "src" / "briefing_ui.html"
 
 
@@ -268,6 +270,9 @@ class BriefingHandler(BaseHTTPRequestHandler):
                         return
                     if tool == "complete-tasks":
                         self._send_json(gt.complete_tasks_mcp(inp))
+                        return
+                    if tool == "uncomplete-tasks":
+                        self._send_json(gt.uncomplete_tasks_mcp(inp))
                         return
 
                 self._send_json({"error": f"지원하지 않는 도구: {server}/{tool}"}, code=400)

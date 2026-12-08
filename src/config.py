@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 APP_AUTHOR = "김병철"
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 
@@ -67,12 +67,42 @@ def get_hotpatch_dir() -> Path:
     return d
 
 
+def _ver_tuple(v: str) -> tuple[int, ...]:
+    s = v.strip().lstrip("vV")
+    parts = []
+    for tok in s.split("."):
+        num = "".join(ch for ch in tok if ch.isdigit())
+        parts.append(int(num) if num else 0)
+    return tuple(parts or [0])
+
+
+def has_active_hotpatch() -> bool:
+    """핫패치 버전이 현재 설치된 APP_VERSION보다 실제로 최신일 때만 True. 구버전 핫패치는 자동 정리."""
+    hdir = get_hotpatch_dir()
+    ver_file = hdir / "version.txt"
+    ui_file = hdir / "briefing_ui.html"
+    if not ver_file.exists() or not ui_file.exists():
+        return False
+    try:
+        hp_ver = ver_file.read_text(encoding="utf-8").strip()
+        if hp_ver and _ver_tuple(hp_ver) > _ver_tuple(APP_VERSION):
+            return True
+        # 새 EXE 설치로 APP_VERSION이 핫패치보다 같거나 높아졌으면 구버전 핫패치 자동 삭제
+        for f in (ui_file, ver_file):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return False
+
+
 def get_effective_version() -> str:
-    """핫패치가 적용되어 있으면 핫패치 버전을, 아니면 앱 기본 버전을 반환."""
-    ver_file = get_hotpatch_dir() / "version.txt"
-    if ver_file.exists():
+    """유효한 최신 핫패치가 적용되어 있으면 핫패치 버전을, 아니면 앱 기본 버전을 반환."""
+    if has_active_hotpatch():
         try:
-            v = ver_file.read_text(encoding="utf-8").strip()
+            v = (get_hotpatch_dir() / "version.txt").read_text(encoding="utf-8").strip()
             if v:
                 return v
         except Exception:

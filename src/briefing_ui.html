@@ -420,13 +420,35 @@ body.mode-quick .full-only { display: none; }
 .tbtn.close-btn:hover { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
 
 /* 스마트 추출 확인 카드 ("이렇게 넣을까요?") */
+@keyframes capPop {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.985); box-shadow: 0 0 0 4px rgba(31, 90, 138, 0.25); }
+  100% { opacity: 1; transform: translateY(0) scale(1); box-shadow: 0 8px 22px rgba(31, 90, 138, 0.16); }
+}
+@keyframes badgePop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.38); }
+  100% { transform: scale(1); }
+}
+@keyframes rowFlash {
+  0% { background: rgba(31, 90, 138, 0.18); box-shadow: inset 3px 0 0 var(--accent); }
+  70% { background: rgba(31, 90, 138, 0.09); box-shadow: inset 3px 0 0 var(--accent); }
+  100% { background: transparent; box-shadow: inset 3px 0 0 transparent; }
+}
+.badge.pop { animation: badgePop 0.36s ease; }
+.row.just-added { animation: rowFlash 2.6s ease-out; border-radius: 6px; }
+.cfg-sec-note {
+  font-size: 11px; line-height: 1.45; color: var(--muted);
+  background: var(--surface-soft); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; margin-top: 4px;
+}
 .capture-card {
-  background: var(--surface);
-  border: 1.5px solid var(--accent);
-  border-radius: 11px;
-  padding: 11px 12px;
-  margin-bottom: 12px;
-  box-shadow: 0 4px 14px rgba(31, 90, 138, 0.08);
+  background: linear-gradient(180deg, #eff6ff 0%, #ffffff 42%);
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  padding: 12px 13px;
+  margin-bottom: 14px;
+  box-shadow: 0 8px 22px rgba(31, 90, 138, 0.16);
+  animation: capPop 0.26s ease-out;
 }
 .cap-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -872,6 +894,7 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
           <div class="cfg-field">
             <label>Gemini API Key (선택 · 메신저/공문 블록 AI 정제용)</label>
             <input type="password" id="cfg-gemini-key" placeholder="비워두면 기본 규칙 추출 사용">
+            <div class="cfg-sec-note">🔒 기본 모드는 외부 전송 없이 내 PC에서만 처리됩니다. API 키를 입력하면 입력 내용이 Google 서버로 전송되므로, 공문·비공개 자료는 API 키를 비워두고 사용하세요.</div>
           </div>
           <label class="cfg-check">
             <input type="checkbox" id="cfg-clip-popup" checked>
@@ -892,7 +915,7 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.0</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.1</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -989,10 +1012,10 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
             <li>일정과 할 일은 구글 계정에 실시간 동기화됩니다.</li>
             <li><b>⚙ 설정 → 백업 저장</b> 시 복원용 <b>.json</b>과 메모장 확인용 <b>_요약.txt</b>를 함께 저장합니다.</li>
           </ul>
-          <h3>Gemini API 키 (선택)</h3>
+          <h3>Gemini API 키 · 보안 안내 (선택)</h3>
           <ul>
-            <li>기본 추출은 PC 로컬에서 바로 동작합니다.</li>
-            <li>복잡한 긴 글 요약 정확도를 높이고 싶을 때만 본인 Gemini API 키를 ⚙ 설정에 입력하세요.</li>
+            <li><b>기본 모드(API 키 미입력)</b>: 외부 서버 전송 없이 내 PC 로컬에서만 처리됩니다.</li>
+            <li><b>API 키 입력 시</b>: 정제 대상 텍스트·이미지가 Google Gemini API 서버로 전송됩니다. 공문서·내부 비공개 자료를 다룰 때는 API 키를 비워두고 기본 모드로 사용하시길 권장합니다.</li>
           </ul>
           <h3>AI 에이전트 연동</h3>
           <div class="help-card">일정을 <code>[ ] 제목</code>과 날짜·근거 형식으로 구글 캘린더에 저장합니다. <b>Antigravity · Claude</b> 등 구글 캘린더를 읽을 수 있는 AI 에이전트에 연결해 두면 "이번 주 밀린 업무 정리해줘" 같은 비서 작업에 바로 쓸 수 있습니다.</div>
@@ -1052,7 +1075,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
 }
 
 /* ---------- 날짜 도구 (원본 업무 브리핑.html 100% 동일) ---------- */
@@ -1324,9 +1347,9 @@ function parseEvent(e){
   const raw = (e.start && (e.start.date || e.start.dateTime)) || "";
   const date = raw.slice(0,10);
   const s = e.summary || "(제목 없음)";
-  const m = s.match(/^\[( |x|X|[^\]]*)\]\s*(.*)$/);
+  const m = s.match(/^\[(\s*|x|X)\]\s*(.*)$/);
   let state = null, title = s;
-  if(m){ title = m[2]; state = /^x$/i.test(m[1]) ? "done" : (m[1].trim()==="" ? "open" : "other"); }
+  if(m){ title = m[2]; state = /^x$/i.test(m[1]) ? "done" : "open"; }
   return {
     kind:"ev", id:e.id, date, title, state, rawSummary:s, desc:e.description||"",
     timed: (e.start && e.start.dateTime) ? e.start.dateTime.slice(11,16) : null,
@@ -1389,12 +1412,13 @@ function memosHtml(desc, key){
   }).join("");
 }
 
+let LAST_ADDED_KEY = null;
 function rowHtml(it, ddHtml, metaHtml, checkable, done){
   const key = it.kind+":"+it.id;
   ITEMS[key] = it;
   const cb = !checkable
     ? '<button class="cb na" type="button" tabindex="-1"></button>'
-    : '<button class="cb'+(done?' on':'')+'" type="button" data-act="check" data-key="'+esc(key)+'" aria-label="완료 처리"'+(done?' disabled':'')+'>'+(done?'✓':'')+'</button>';
+    : '<button class="cb'+(done?' on':'')+'" type="button" data-act="check" data-key="'+esc(key)+'" aria-label="'+(done?'완료 해제':'완료 처리')+'">'+(done?'✓':'')+'</button>';
   const mc = memoCount(it.desc);
   const memoTag = mc ? '<span class="tag memo">메모 '+mc+'</span>' : '';
   const det = meaningfulDetail(it.desc);
@@ -1403,7 +1427,8 @@ function rowHtml(it, ddHtml, metaHtml, checkable, done){
     ? '<button class="det-pill" type="button" data-act="detail" data-key="'+esc(key)+'">'+(hasUrl?'🔗 상세':'📄 상세')+'</button>' : '';
   const detCard = det
     ? '<div class="detail-card">'+linkify(det)+'</div>' : '';
-  return '<div class="row'+(done?' done':'')+'" data-row data-key="'+esc(key)+'">'+cb+ddHtml+
+  const flashCls = (LAST_ADDED_KEY && (key === LAST_ADDED_KEY || it.title === LAST_ADDED_KEY)) ? ' just-added' : '';
+  return '<div class="row'+(done?' done':'')+flashCls+'" data-row data-key="'+esc(key)+'">'+cb+ddHtml+
     '<div class="body"><div class="title">'+esc(it.title)+'</div>'+
     '<div class="memolist">'+memosHtml(it.desc,key)+'</div>'+
     '<div class="meta">'+metaHtml+memoTag+detBtn+
@@ -1416,7 +1441,7 @@ function evRow(ev){
   const meta = fmt(ev.date) + (ev.timed? " "+ev.timed : "") + " ";
   const html = rowHtml(ev, ddCell(ev.dd), meta + (ev.state===null? '<span class="tag">일정</span>':'') +
     (ev.state!=="done" ? '<button class="lnk" type="button" data-act="move" data-key="ev:'+esc(ev.id)+'">날짜 옮기기</button>' : ''),
-    ev.state==="open"||ev.state==="done", ev.state==="done");
+    true, ev.state==="done");
   return ev.dd<=3 && ev.state!=="done" ? html.replace('class="title"','class="title strong"') : html;
 }
 function taskRow(t){
@@ -1449,7 +1474,7 @@ function render(){
   badgeEl.classList.toggle("warn", overdue.length > 0);
 
   document.getElementById("counts").innerHTML =
-    '<button class="chip'+(today.length?' warn':'')+'" type="button" data-jump="today">오늘<b>'+today.length+'</b></button>'+
+    '<button class="chip'+(todayOpen?' warn':'')+'" type="button" data-jump="today">오늘<b>'+todayOpen+'</b></button>'+
     '<button class="chip'+(overdue.length?' warn':'')+'" type="button" data-jump="overdue">지연<b>'+overdue.length+'</b></button>'+
     '<button class="chip" type="button" data-jump="near">7일 내<b>'+near.length+'</b></button>'+
     '<button class="chip" type="button" data-jump="soon">30일 내<b>'+soon.length+'</b></button>'+
@@ -1469,24 +1494,86 @@ function render(){
     html += sec("later","그 이후 · D-31 ~ D-60", later.map(evRow), true, false);
   }
   document.getElementById("app").innerHTML = html;
+  if(LAST_ADDED_KEY){
+    const hit = document.querySelector(".row.just-added");
+    if(hit && MODE !== "bar"){
+      try{ hit.scrollIntoView({ behavior: "smooth", block: "nearest" }); }catch(_){}
+    }
+    setTimeout(()=>{ LAST_ADDED_KEY = null; }, 2800);
+  }
 }
 
-/* ---------- 항목 체크 · 메모 · 수정 ---------- */
+function popBadge(){
+  const badgeEl = document.getElementById("top-badge");
+  if(!badgeEl) return;
+  badgeEl.classList.remove("pop");
+  void badgeEl.offsetWidth;
+  badgeEl.classList.add("pop");
+}
+
+function refreshBadgesNow(){
+  const evs = EVENTS.map(parseEvent);
+  const overdue = evs.filter(e=> e.dd<0 && e.state==="open");
+  const today = evs.filter(e=> e.dd===0);
+  const near = evs.filter(e=> e.dd>=1 && e.dd<=7);
+  const soon = evs.filter(e=> e.dd>=8 && e.dd<=30);
+  const newin = TASKS.filter(t=> !t.checked);
+  const todayOpen = today.filter(e=> e.state !== "done").length;
+
+  const badgeEl = document.getElementById("top-badge");
+  badgeEl.textContent = String(overdue.length + todayOpen);
+  badgeEl.classList.toggle("warn", overdue.length > 0);
+  popBadge();
+
+  document.getElementById("counts").innerHTML =
+    '<button class="chip'+(todayOpen?' warn':'')+'" type="button" data-jump="today">오늘<b>'+todayOpen+'</b></button>'+
+    '<button class="chip'+(overdue.length?' warn':'')+'" type="button" data-jump="overdue">지연<b>'+overdue.length+'</b></button>'+
+    '<button class="chip" type="button" data-jump="near">7일 내<b>'+near.length+'</b></button>'+
+    '<button class="chip" type="button" data-jump="soon">30일 내<b>'+soon.length+'</b></button>'+
+    '<button class="chip" type="button" data-jump="newin">할 일<b>'+newin.length+'</b></button>';
+}
+
+/* ---------- 항목 체크(토글) · 메모 · 수정 ---------- */
 async function doCheck(btn){
   const row = btn.closest("[data-row]");
   const it = ITEMS[btn.dataset.key];
-  if(btn.disabled || !it) return;
+  if(!it || row.classList.contains("busy")) return;
+  const willDone = !btn.classList.contains("on");
   row.classList.add("busy");
   try{
     if(it.kind === "ev"){
-      await call(GC, "update_event", { calendarId: CAL, eventId: it.id, summary: it.rawSummary.replace(/^\[\s*\]/,"[x]") });
+      let nextSummary;
+      if(willDone){
+        nextSummary = /^\[\s*\]/.test(it.rawSummary)
+          ? it.rawSummary.replace(/^\[\s*\]/, "[x]")
+          : "[x] " + it.rawSummary.replace(/^\[[xX]\]\s*/, "");
+      } else {
+        nextSummary = /^\[[xX]\]/.test(it.rawSummary)
+          ? it.rawSummary.replace(/^\[[xX]\]/, "[ ]")
+          : "[ ] " + it.rawSummary;
+      }
+      await call(GC, "update_event", { calendarId: CAL, eventId: it.id, summary: nextSummary });
+      it.rawSummary = nextSummary;
+      it.state = willDone ? "done" : "open";
+      const rawEv = EVENTS.find(e=> e.id === it.id);
+      if(rawEv) rawEv.summary = nextSummary;
     } else {
-      await call(GT, "complete-tasks", { ids: [it.id] });
+      if(willDone){
+        await call(GT, "complete-tasks", { ids: [it.id] });
+      } else {
+        await call(GT, "uncomplete-tasks", { ids: [it.id] });
+      }
+      const rawTk = TASKS.find(t=> t.id === it.id);
+      if(rawTk) rawTk.checked = willDone;
     }
-    btn.classList.add("on"); btn.textContent = "✓"; btn.disabled = true;
-    await logHist("완료", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일");
-    row.classList.remove("busy"); row.classList.add("done");
-    showToast("완료 처리했습니다.");
+    btn.classList.toggle("on", willDone);
+    btn.textContent = willDone ? "✓" : "";
+    btn.setAttribute("aria-label", willDone ? "완료 해제" : "완료 처리");
+    row.classList.toggle("done", willDone);
+    row.classList.remove("busy");
+    refreshBadgesNow();
+    await logHist(willDone ? "완료" : "완료 해제", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일");
+    showToast(willDone ? "완료 처리했습니다." : "완료를 해제했습니다.");
   }catch(e){
     row.classList.remove("busy");
     showErr("반영하지 못했습니다. " + (e.message || String(e)));
@@ -1754,8 +1841,9 @@ async function noteToCalendar(nid, mode){
     clearErr();
     await logHist("캘린더 등록", title, "메모 「" + n.text + "」");
     delete NBUSY[nid];
-    await loadCalendar(); render();
-    showToast("캘린더에 등록했습니다.");
+    LAST_ADDED_KEY = (r && r.id) ? ("ev:" + r.id) : w.title;
+    await loadCalendar(); render(); popBadge();
+    showToast("✓ 캘린더 등록 · " + w.title + " (" + suffix + ")");
   }catch(e){
     delete NBUSY[nid];
     showErr("캘린더에 올리지 못했습니다. " + (e.message || String(e)));
@@ -1773,8 +1861,9 @@ async function noteToTodo(nid){
     clearErr();
     await logHist("할 일 등록", n.text, "메모를 Google Tasks로 보냄");
     delete NBUSY[nid];
-    await loadTasks(); render();
-    showToast("Google Tasks에 등록했습니다.");
+    LAST_ADDED_KEY = n.text;
+    await loadTasks(); render(); popBadge();
+    showToast("✓ 할 일 등록 · " + n.text.slice(0, 28));
   }catch(e){
     delete NBUSY[nid];
     showErr("할 일로 보내지 못했습니다. " + (e.message || String(e)));
@@ -1940,10 +2029,11 @@ document.getElementById("note-input").addEventListener("input", updateParsePill)
 document.getElementById("note-input").addEventListener("keydown", (e)=>{
   if(e.key === "Enter" && !e.isComposing){
     e.preventDefault();
-    addNote(e.ctrlKey || e.metaKey);
+    // 기본 Enter = 즉시 등록 (Shift+Enter = 메모에 임시 보관)
+    addNote(!e.shiftKey);
   }
 });
-document.getElementById("note-add").onclick = ()=> addNote(false);
+document.getElementById("note-add").onclick = ()=> addNote(true);
 
 document.getElementById("briefing-toggle").onclick = ()=>{
   setMode(MODE === "bar" ? "quick" : "bar");
@@ -2062,9 +2152,19 @@ document.addEventListener("change", (ev)=>{
 /* ---------- 블록 캡처 / 클립보드 스마트 추출 ("이렇게 넣을까요?") ---------- */
 let CAP_STATE = null;
 
+function focusCaptureArea() {
+  const sc = document.getElementById("scroll-area");
+  if (sc) sc.scrollTop = 0;
+  setTimeout(() => {
+    const commitBtn = document.getElementById("cap-commit-btn");
+    if (commitBtn) { try { commitBtn.focus(); } catch(_) {} }
+  }, 60);
+}
+
 window.receiveCapturedText = async function(text) {
   const raw = String(text || "").trim();
   if (MODE === "bar") setMode("quick");
+  focusCaptureArea();
   const area = document.getElementById("capture-area");
   if (!raw) {
     area.innerHTML =
@@ -2164,6 +2264,7 @@ function renderCaptureCard() {
   document.getElementById("cap-cancel-top").onclick = closeFn;
   document.getElementById("cap-cancel-btn").onclick = closeFn;
   document.getElementById("cap-commit-btn").onclick = commitCapturedItems;
+  focusCaptureArea();
 }
 
 async function commitCapturedItems() {
@@ -2207,9 +2308,10 @@ async function commitCapturedItems() {
     CAP_STATE = null;
     area.innerHTML = "";
     document.getElementById("clip-extract-btn").classList.remove("active");
-    showToast(okCount + "건 등록 완료");
+    LAST_ADDED_KEY = chosen[0] ? chosen[0].title : null;
     await Promise.all([loadCalendar(), loadTasks()]);
-    render();
+    render(); popBadge();
+    showToast("✓ " + okCount + "건 등록 완료 · " + (chosen[0] ? chosen[0].title.slice(0, 24) : ""));
   } catch (e) {
     btn.disabled = false;
     btn.textContent = "선택 항목 등록";
