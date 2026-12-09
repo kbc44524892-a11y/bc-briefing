@@ -75,8 +75,9 @@ MODE_SIZES = {
 }
 
 _DATE_HINT_RE = re.compile(
-    r"(오늘|내일|모레|글피|이번\s*주|금주|다음\s*주|담주|차주|이번\s*달|이달|금월|다음\s*달|내달|말일|월말|연말|"
-    r"[월화수목금토일](?:요일|욜)|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}/\d{1,2}|\d{1,2}\s*시|~)"
+    r"(오늘|금일|당일|내일|익일|명일|모레|글피|이번\s*주|금주|다음\s*주|담주|차주|내주|다다음\s*주|차차주|주말|"
+    r"이번\s*달|이달|금월|당월|다음\s*달|내달|익월|말일|월말|월초|연말|연초|상반기|하반기|[1-4]분기|"
+    r"[월화수목금토일](?:요일|욜)|\d{1,2}\s*월\s*(?:\d{1,2}\s*일|초|중순|하순|말)|\d{1,2}/\d{1,2}|\d{1,2}\s*시|~)"
 )
 _WORK_KW_RE = re.compile(
     r"(마감|기한|보고|회의|교육|제출|공문|안내|이수|수강|취합|발송|점검|필독|대상|기간|일시|접속|링크|http://|https://)"
@@ -332,16 +333,10 @@ class BriefingWidgetWindow(QWidget):
         self._clip_popup_enabled = bool(w_cfg.get("clip_popup_enabled", False))
         self.current_mode = "bar"
         self._h_anchor: str | None = w_cfg.get("h_anchor") if w_cfg.get("h_anchor") in ("left", "right") else None
-        self._custom_sizes: dict[str, tuple[int, int]] = {
-            "quick": (
-                max(420, int(w_cfg.get("quick_width") or MODE_SIZES["quick"][0])),
-                max(320, int(w_cfg.get("quick_height") or MODE_SIZES["quick"][1])),
-            ),
-            "full": (
-                max(560, int(w_cfg.get("full_width") or MODE_SIZES["full"][0])),
-                max(420, int(w_cfg.get("full_height") or MODE_SIZES["full"][1])),
-            ),
-        }
+        cw = w_cfg.get("custom_width")
+        ch = w_cfg.get("custom_height")
+        self._custom_width: int | None = max(420, int(cw)) if cw is not None else None
+        self._custom_height: int | None = max(320, int(ch)) if ch is not None else None
         self._in_mode_switch = False
 
         self._last_clip_text = ""
@@ -375,9 +370,10 @@ class BriefingWidgetWindow(QWidget):
 
         layout.addWidget(self.web)
 
-        w, h = MODE_SIZES["bar"]
+        w0, h = MODE_SIZES["bar"]
         self.setMinimumSize(420, 54)
-        self.resize(w, h)
+        self.setMaximumSize(1600, 140)
+        self.resize(self._custom_width or w0, h)
         self._restore_position()
         self.setWindowOpacity(self._opacity_idle)
 
@@ -500,16 +496,7 @@ class BriefingWidgetWindow(QWidget):
         act_hide = QAction("트레이로 숨기기", menu)
         act_hide.triggered.connect(self.hide)
 
-        act_snap_tl = QAction("현재 모니터 좌측 상단에 붙이기", menu)
-        act_snap_tl.triggered.connect(self.snap_top_left)
-
-        act_snap_tr = QAction("현재 모니터 우측 상단에 붙이기", menu)
-        act_snap_tr.triggered.connect(self.snap_top_right)
-
-        act_reset_size = QAction("위젯 크기 기본값으로 초기화", menu)
-        act_reset_size.triggered.connect(self.reset_sizes)
-
-        act_reset = QAction("주 모니터 우측 상단으로 위치 초기화", menu)
+        act_reset = QAction("화면 우측 상단으로 위치 초기화", menu)
         act_reset.triggered.connect(self.reset_position)
 
         act_quit = QAction("위젯 종료", menu)
@@ -519,12 +506,9 @@ class BriefingWidgetWindow(QWidget):
         menu.addAction(act_toggle)
         menu.addAction(act_popup)
         menu.addSeparator()
-        menu.addAction(act_snap_tl)
-        menu.addAction(act_snap_tr)
-        menu.addAction(act_reset_size)
+        menu.addAction(act_hide)
         menu.addAction(act_reset)
         menu.addSeparator()
-        menu.addAction(act_hide)
         menu.addAction(act_quit)
         menu.exec(self.web.mapToGlobal(pos))
 
@@ -624,39 +608,8 @@ class BriefingWidgetWindow(QWidget):
         dist_right = abs((avail.x() + avail.width()) - (self.x() + self.width()))
         return "left" if dist_left <= dist_right else "right"
 
-    def snap_top_left(self) -> None:
-        sc = self._current_screen()
-        if sc:
-            avail = sc.availableGeometry()
-            self._h_anchor = "left"
-            self.move(avail.x(), avail.y())
-            self._flush_position()
-            self.show()
-            self.raise_()
-
-    def snap_top_right(self) -> None:
-        sc = self._current_screen()
-        if sc:
-            avail = sc.availableGeometry()
-            self._h_anchor = "right"
-            self.move(avail.x() + avail.width() - self.width(), avail.y())
-            self._flush_position()
-            self.show()
-            self.raise_()
-
-    def reset_sizes(self) -> None:
-        self._custom_sizes = {
-            "quick": MODE_SIZES["quick"],
-            "full": MODE_SIZES["full"],
-        }
-        w_cfg = self._config.setdefault("widget", {})
-        w_cfg["quick_width"], w_cfg["quick_height"] = MODE_SIZES["quick"]
-        w_cfg["full_width"], w_cfg["full_height"] = MODE_SIZES["full"]
-        save_config(self._config)
-        self.apply_mode(self.current_mode)
-
     def start_system_resize(self, edge: str) -> None:
-        if self.current_mode == "bar":
+        if self.current_mode == "bar" and edge not in ("right", "left"):
             return
         wh = self.windowHandle()
         if wh is None:
@@ -728,10 +681,9 @@ class BriefingWidgetWindow(QWidget):
         top_edge = self.y()
 
         self.current_mode = mode
-        if mode in self._custom_sizes:
-            w, h = self._custom_sizes[mode]
-        else:
-            w, h = MODE_SIZES[mode]
+        def_w, def_h = MODE_SIZES[mode]
+        w = self._custom_width if self._custom_width is not None else def_w
+        h = def_h if mode == "bar" else (self._custom_height if self._custom_height is not None else def_h)
 
         if screen:
             avail = screen.availableGeometry()
@@ -743,11 +695,8 @@ class BriefingWidgetWindow(QWidget):
             if mode == "bar":
                 self.setMinimumSize(420, 54)
                 self.setMaximumSize(1600, 140)
-            elif mode == "quick":
-                self.setMinimumSize(420, 320)
-                self.setMaximumSize(16777215, 16777215)
             else:
-                self.setMinimumSize(560, 420)
+                self.setMinimumSize(420, 320)
                 self.setMaximumSize(16777215, 16777215)
 
             self.resize(w, h)
@@ -785,9 +734,12 @@ class BriefingWidgetWindow(QWidget):
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
-        if not self._in_mode_switch and self.current_mode in ("quick", "full"):
-            self._custom_sizes[self.current_mode] = (self.width(), self.height())
-            self._save_pos_timer.start()
+        if self._in_mode_switch:
+            return
+        self._custom_width = max(420, self.width())
+        if self.current_mode in ("quick", "full"):
+            self._custom_height = max(320, self.height())
+        self._save_pos_timer.start()
 
     def _flush_position(self) -> None:
         w_cfg = self._config.setdefault("widget", {})
@@ -795,8 +747,10 @@ class BriefingWidgetWindow(QWidget):
         w_cfg["y"] = self.y()
         if self._h_anchor in ("left", "right"):
             w_cfg["h_anchor"] = self._h_anchor
-        w_cfg["quick_width"], w_cfg["quick_height"] = self._custom_sizes["quick"]
-        w_cfg["full_width"], w_cfg["full_height"] = self._custom_sizes["full"]
+        if self._custom_width is not None:
+            w_cfg["custom_width"] = self._custom_width
+        if self._custom_height is not None:
+            w_cfg["custom_height"] = self._custom_height
         save_config(self._config)
 
 
@@ -839,16 +793,7 @@ def main() -> None:
     act_clip = QAction("복사한 글 업무로 정리", menu)
     act_clip.triggered.connect(win.send_clipboard_to_ui)
 
-    act_snap_tl = QAction("현재 모니터 좌측 상단에 붙이기", menu)
-    act_snap_tl.triggered.connect(win.snap_top_left)
-
-    act_snap_tr = QAction("현재 모니터 우측 상단에 붙이기", menu)
-    act_snap_tr.triggered.connect(win.snap_top_right)
-
-    act_reset_size = QAction("위젯 크기 기본값으로 초기화", menu)
-    act_reset_size.triggered.connect(win.reset_sizes)
-
-    act_reset = QAction("주 모니터 우측 상단으로 위치 초기화", menu)
+    act_reset = QAction("화면 우측 상단으로 위치 초기화", menu)
     act_reset.triggered.connect(win.reset_position)
 
     act_quit = QAction("종료", menu)
@@ -856,10 +801,6 @@ def main() -> None:
 
     menu.addAction(act_show)
     menu.addAction(act_clip)
-    menu.addSeparator()
-    menu.addAction(act_snap_tl)
-    menu.addAction(act_snap_tr)
-    menu.addAction(act_reset_size)
     menu.addAction(act_reset)
     menu.addSeparator()
     menu.addAction(act_quit)

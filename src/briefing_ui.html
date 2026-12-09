@@ -72,7 +72,7 @@ body.mode-bar .shell {
 }
 body.mode-bar .topbar {
   border-bottom: none;
-  padding: 7px 9px;
+  padding: 7px 18px 7px 9px;
 }
 
 .grip {
@@ -575,13 +575,9 @@ body.mode-quick .full-only { display: none; }
   top: auto;
   bottom: calc(100% + 6px);
 }
-/* 바 모드(높이 58px)에서는 상단 우측 버튼 툴팁을 버튼 왼쪽에 표시 */
-body.mode-bar .topbar .tbtn[data-tip]::after {
-  top: 50%;
-  bottom: auto;
-  left: auto;
-  right: calc(100% + 6px);
-  transform: translateY(-50%);
+/* 바 모드(높이 58px)에서는 겹침 방지를 위해 CSS 툴팁 숨김 (기본 title 툴팁 사용) */
+body.mode-bar .topbar [data-tip]::after {
+  display: none;
 }
 .topbar, .subbar { overflow: visible; }
 .ex-table {
@@ -835,34 +831,74 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
   font-weight: 700;
   text-decoration: none;
 }
-/* 창 크기 조절 핸들 (quick / full 모드) */
+/* 창 크기 조절 핸들 (바 모드 우측 + 펼침 모드 하단·좌우·모서리) */
 .rz { position: absolute; z-index: 40; display: none; }
 body:not(.mode-bar) .rz { display: block; }
+.rz-r {
+  display: block;
+  top: 6px; right: 0; bottom: 6px; width: 14px;
+  cursor: ew-resize;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  transition: background .12s;
+}
+.rz-r:hover { background: rgba(31, 90, 138, 0.07); }
+body:not(.mode-bar) .rz-r { top: 48px; bottom: 16px; border-radius: 0; }
+/* 뚜렷한 세로 이중 그립 선 (우측 가장자리) */
+.rz-r::after {
+  content: "";
+  position: absolute; right: 4px; top: 50%;
+  transform: translateY(-50%);
+  width: 5px; height: 20px;
+  border-left: 1.5px solid rgba(100, 116, 139, 0.65);
+  border-right: 1.5px solid rgba(100, 116, 139, 0.65);
+  box-sizing: border-box;
+  transition: border-color .12s, height .12s;
+}
+body:not(.mode-bar) .rz-r::after { height: 32px; }
+.rz-r:hover::after { border-color: var(--accent); height: 26px; }
+body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
+
+.rz-l { top: 48px; left: 0; bottom: 16px; width: 6px; cursor: ew-resize; }
+
 .rz-b {
-  left: 14px; right: 14px; bottom: 0; height: 7px;
+  left: 16px; right: 16px; bottom: 0; height: 9px;
   cursor: ns-resize;
 }
 .rz-b::after {
   content: "";
-  position: absolute; left: 50%; bottom: 2px;
+  position: absolute; left: 50%; bottom: 2.5px;
   transform: translateX(-50%);
-  width: 38px; height: 3px; border-radius: 999px;
-  background: rgba(136, 146, 160, 0.35);
-  transition: background .15s, width .15s;
+  width: 44px; height: 3.5px; border-radius: 999px;
+  background: rgba(136, 146, 160, 0.48);
+  transition: background .12s, width .12s;
 }
-.rz-b:hover::after { background: var(--accent); width: 54px; }
-.rz-r { top: 48px; right: 0; bottom: 14px; width: 6px; cursor: ew-resize; }
-.rz-l { top: 48px; left: 0; bottom: 14px; width: 6px; cursor: ew-resize; }
-.rz-br { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz-b:hover::after { background: var(--accent); width: 60px; }
+
+/* 흔히 쓰는 우측 하단 빗금(◢) 리사이즈 그립 */
+.rz-br { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
 .rz-br::after {
   content: "";
   position: absolute; right: 3px; bottom: 3px;
-  width: 7px; height: 7px;
-  border-right: 2px solid rgba(136, 146, 160, 0.55);
-  border-bottom: 2px solid rgba(136, 146, 160, 0.55);
-  border-radius: 0 0 2px 0;
+  width: 10px; height: 10px;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 2px,
+    rgba(100, 116, 139, 0.58) 2px,
+    rgba(100, 116, 139, 0.58) 3.5px
+  );
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  transition: background .12s;
 }
-.rz-br:hover::after { border-color: var(--accent); }
+.rz-br:hover::after {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 2px,
+    var(--accent) 2px,
+    var(--accent) 3.5px
+  );
+}
 .rz-bl { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
 </style>
 </head>
@@ -872,17 +908,17 @@ body:not(.mode-bar) .rz { display: block; }
   <div class="drop-overlay">여기에 글 · 사진 · 문서(PDF · 한글 · 워드)를 놓으세요 ✨</div>
   <!-- 상단 플로팅 바 (항상 유지) -->
   <div class="topbar">
-    <div class="grip" id="drag-grip" data-tip="이동" data-tip-align="left">⋮⋮</div>
+    <div class="grip" id="drag-grip" title="드래그해 이동" data-tip="이동" data-tip-align="left">⋮⋮</div>
     <div class="quick-box">
-      <input type="text" id="note-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="일정·할 일 입력 (예: 이번주 내로 보고, 이번달 말일까지 제출)">
+      <input type="text" id="note-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="일정·할 일 입력 (예: 이번주 내로 보고)">
       <span class="parse-pill" id="parse-pill"></span>
       <button class="tbtn primary" id="note-add" type="button" title="Enter: 바로 등록 / Shift+Enter: 임시 메모">등록</button>
     </div>
-    <button class="tbtn" id="briefing-toggle" type="button" data-tip="브리핑 열기/닫기">
+    <button class="tbtn" id="briefing-toggle" type="button" title="브리핑 열기/닫기">
       브리핑 <span class="badge" id="top-badge">0</span>
     </button>
     <div class="smart-wrap">
-      <button class="tbtn icon" id="clip-extract-btn" type="button" data-tip="스마트 입력">✨</button>
+      <button class="tbtn icon" id="clip-extract-btn" type="button" title="스마트 입력" data-tip="스마트 입력">✨</button>
       <div class="smart-menu" id="smart-menu">
         <button type="button" id="sm-clipboard">📋 클립보드 · 캡처 가져오기</button>
         <button type="button" id="sm-file">📁 문서 · 사진 파일 열기</button>
@@ -890,7 +926,7 @@ body:not(.mode-bar) .rz { display: block; }
       </div>
       <input type="file" id="smart-file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.hwpx,.docx,.txt,.md,.eml" hidden>
     </div>
-    <button class="tbtn icon close-btn" id="quit-btn" type="button" data-tip="종료" data-tip-align="right">×</button>
+    <button class="tbtn icon close-btn" id="quit-btn" type="button" title="위젯 종료" data-tip="종료" data-tip-align="right">×</button>
   </div>
 
   <!-- 펼쳐지는 브리핑 패널 -->
@@ -956,7 +992,7 @@ body:not(.mode-bar) .rz { display: block; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.2</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.3</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -1040,10 +1076,9 @@ body:not(.mode-bar) .rz { display: block; }
         <div class="help-pane" data-hpane="briefing">
           <h3>브리핑 화면</h3>
           <ul>
-            <li><b>3단계 크기 + 자유 조절</b> — <b>바</b> → <b>브리핑</b> → <b>더 자세히</b> 전환은 물론, 하단·좌우 테두리를 드래그해 원하는 높이·너비로 늘릴 수 있습니다.</li>
-            <li><b>모니터 모서리 고정</b> — 우클릭 메뉴에서 현재 모니터 좌측/우측 상단에 바로 붙일 수 있고, 자세히·간략히 전환 시에도 위치가 유지됩니다.</li>
+            <li><b>3단계 크기 + 자유 조절</b> — <b>바</b> → <b>브리핑</b> → <b>더 자세히</b> 전환은 물론, 바 오른쪽 끝과 펼침 창 하단·모서리를 드래그해 원하는 너비·높이로 늘릴 수 있습니다.</li>
             <li><b>📄 상세 / 🔗 상세</b> — 추가 내용이나 링크가 있는 항목에만 표시됩니다. 마우스를 올리면 미리 보고, 클릭하면 고정됩니다.</li>
-            <li><b>날짜 옮기기 · 메모 · 삭제</b> — 각 항목 하단에서 날짜 이동, 메모 추가, 2단계 안전 삭제를 바로 할 수 있습니다.</li>
+            <li><b>날짜 옮기기 · 메모 · 삭제</b> — 각 항목 하단에서 날짜 이동, 메모 추가, 즉시 삭제를 바로 할 수 있습니다.</li>
             <li><b>처리 기록 검색</b> — 완료·메모·이동 내역을 키워드나 날짜(예: <code>10/20</code>)로 바로 찾습니다.</li>
           </ul>
         </div>
@@ -1272,67 +1307,151 @@ function parseWhen(text){
 
   // 2) 단일 날짜 인식 (반복이 없거나, 반복과 함께 명시적 시작 날짜가 적힌 경우)
   if(!rrule){
-    if((m = clean.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
-    else if((m = clean.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
-    else if((m = clean.match(/(오늘|내일|모레|글피)/))){
-      date = addDays(T, {"오늘":0,"내일":1,"모레":2,"글피":3}[m[1]]); cut(m[0]);
+    if((m = clean.match(/(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
+      if(m[1]){
+        const mo = +m[2], da = +m[3];
+        if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
+      } else {
+        date = nearestMD(+m[2], +m[3]); cut(m[0]);
+      }
     }
-    else if((m = clean.match(/(이번\s*주|다음\s*주|담주)?\s*([월화수목금토일])요일/))){
+    else if((m = clean.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
+    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
+      const mo = +m[1], da = +m[2];
+      if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
+    }
+    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const mo = +m[1];
+      if(mo>=1 && mo<=12){
+        const k = m[2], da = k==="초"?5:(k==="중순"?15:(k==="하순"?25:daysInMonth(ty+1, mo)));
+        date = isoOf(ty+1, mo, da); cut(m[0]);
+      }
+    }
+    else if((m = clean.match(/(?:내년|명년)\s*초|(?:^|\s)연초(?:\s*(?:까지|내로|에))?/))){
+      date = isoOf(ty+1, 1, 2); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:^|\s)(오늘|금일|당일|내일|익일|명일|낼|모레|글피)(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)/))){
+      const off = {"오늘":0,"금일":0,"당일":0,"내일":1,"익일":1,"명일":1,"낼":1,"모레":2,"글피":3}[m[1]];
+      date = addDays(T, off); cut(m[0]);
+    }
+    else if((m = clean.match(/(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)/))){
       const tOff = (DOW.indexOf(m[2]) + 6) % 7;
       const monday = addDays(T, -((dow(T) + 6) % 7));
-      if(m[1] && /다음|담/.test(m[1])) date = addDays(monday, 7 + tOff);
-      else if(m[1]) date = addDays(monday, tOff);
-      else date = addDays(T, (DOW.indexOf(m[2]) - dow(T) + 7) % 7);
+      if(/다다음|차차/.test(m[1])) date = addDays(monday, 14 + tOff);
+      else if(/다음|담|차주|내주/.test(m[1])) date = addDays(monday, 7 + tOff);
+      else date = addDays(monday, tOff);
       cut(m[0]);
     }
-    else if((m = clean.match(/(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
-      const wIdx = (dow(T) + 6) % 7; // 월=0 .. 일=6
-      const monday = addDays(T, -wIdx);
-      date = addDays(monday, wIdx <= 4 ? 4 : 6);
+    else if((m = clean.match(/([월화수목금토일])(?:요일|욜)/))){
+      date = addDays(T, (DOW.indexOf(m[1]) - dow(T) + 7) % 7);
       cut(m[0]);
     }
-    else if((m = clean.match(/(?:다음\s*주|담주|차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+    else if((m = clean.match(/(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
-      date = addDays(monday, 11);
-      cut(m[0]);
+      date = addDays(monday, 18); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const monday = addDays(T, -((dow(T) + 6) % 7));
+      date = addDays(monday, 13); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+      const monday = addDays(T, -((dow(T) + 6) % 7));
+      date = addDays(monday, 11); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)|(?:^|\s)(?:주\s*내로?|주내|주중\s*(?:내로|까지|에?)))/))){
+      const wIdx = (dow(T) + 6) % 7;
+      const monday = addDays(T, -wIdx);
+      date = addDays(monday, wIdx <= 4 ? 4 : 6); cut(m[0]);
     }
     else if((m = clean.match(/(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
-      date = addDays(monday, 6);
-      cut(m[0]);
+      date = addDays(monday, 6); cut(m[0]);
     }
-    else if((m = clean.match(/(?:이번\s*달|이달|금월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
-      date = isoOf(ty, tm, daysInMonth(ty, tm));
-      cut(m[0]);
+    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      date = isoOf(ty, tm, {"초":5,"중순":15,"하순":25}[m[1]]); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+      date = isoOf(ty, tm, daysInMonth(ty, tm)); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const tot = ty * 12 + tm, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+      date = isoOf(ny, nm, {"초":5,"중순":15,"하순":25}[m[1]]); cut(m[0]);
     }
     else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
-      const ny = tm === 12 ? ty + 1 : ty, nm = tm === 12 ? 1 : tm + 1;
-      date = isoOf(ny, nm, daysInMonth(ny, nm));
-      cut(m[0]);
+      const tot = ty * 12 + tm, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+      date = isoOf(ny, nm, daysInMonth(ny, nm)); cut(m[0]);
     }
-    else if((m = clean.match(/(\d{1,2})\s*월\s*(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const tot = ty * 12 + tm + 1, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+      const da = m[1] ? {"초":5,"중순":15,"하순":25}[m[1]] : daysInMonth(ny, nm);
+      date = isoOf(ny, nm, da); cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
       const mo = +m[1];
       if(mo >= 1 && mo <= 12){
-        let y = ty, cand = isoOf(y, mo, daysInMonth(y, mo));
-        if(dayNum(cand) < dayNum(T)){ y += 1; cand = isoOf(y, mo, daysInMonth(y, mo)); }
-        date = cand;
-        cut(m[0]);
+        const k = m[2];
+        let y = ty, da = k==="초"?5:(k==="중순"?15:(k==="하순"?25:daysInMonth(y, mo)));
+        let cand = isoOf(y, mo, da);
+        if(dayNum(cand) < dayNum(T)){
+          y += 1; da = k==="초"?5:(k==="중순"?15:(k==="하순"?25:daysInMonth(y, mo)));
+          cand = isoOf(y, mo, da);
+        }
+        date = cand; cut(m[0]);
       }
     }
+    else if((m = clean.match(/([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|까지|중|에))?/))){
+      const qEnd = {1:[3,31],2:[6,30],3:[9,30],4:[12,31]}[+m[1]];
+      let cand = isoOf(ty, qEnd[0], qEnd[1]);
+      if(dayNum(cand) < dayNum(T)) cand = isoOf(ty+1, qEnd[0], qEnd[1]);
+      date = cand; cut(m[0]);
+    }
+    else if((m = clean.match(/(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|까지|중|에))?/))){
+      const [mo, da] = m[1]==="상반기" ? [6,30] : [12,31];
+      let cand = isoOf(ty, mo, da);
+      if(dayNum(cand) < dayNum(T)) cand = isoOf(ty+1, mo, da);
+      date = cand; cut(m[0]);
+    }
     else if((m = clean.match(/(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)/))){
-      date = isoOf(ty, 12, 31);
-      cut(m[0]);
+      date = isoOf(ty, 12, 31); cut(m[0]);
     }
     else if((m = clean.match(/(?:^|\s)(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
-      date = isoOf(ty, tm, daysInMonth(ty, tm));
-      cut(m[0]);
+      date = isoOf(ty, tm, daysInMonth(ty, tm)); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:^|\s)월초(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      let cand = isoOf(ty, tm, 5);
+      if(dayNum(cand) < dayNum(T)){
+        const tot = ty * 12 + tm;
+        cand = isoOf(Math.floor(tot / 12), (tot % 12) + 1, 5);
+      }
+      date = cand; cut(m[0]);
+    }
+    else if((m = clean.match(/(이틀|사흘|나흘|닷새|열흘|보름)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      date = addDays(T, {"이틀":2,"사흘":3,"나흘":4,"닷새":5,"열흘":10,"보름":15}[m[1]]); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:일주일|한\s*주일|1\s*주일?)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      date = addDays(T, 7); cut(m[0]);
+    }
+    else if((m = clean.match(/(?:이주일|2\s*주일?)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      date = addDays(T, 14); cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*주일?\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      const nw = +m[1];
+      if(nw >= 1 && nw <= 12){ date = addDays(T, nw * 7); cut(m[0]); }
+    }
+    else if((m = clean.match(/(?:한\s*달|1\s*개월)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      const tot = ty * 12 + tm, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+      date = isoOf(ny, nm, Math.min(td, daysInMonth(ny, nm))); cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*(?:개월|달)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      const addM = +m[1];
+      if(addM >= 1 && addM <= 12){
+        const tot = ty * 12 + (tm - 1) + addM, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+        date = isoOf(ny, nm, Math.min(td, daysInMonth(ny, nm))); cut(m[0]);
+      }
     }
     else if((m = clean.match(/(\d{1,2})\s*일\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
       const nDays = +m[1];
-      if(nDays >= 1 && nDays <= 90){
-        date = addDays(T, nDays);
-        cut(m[0]);
-      }
+      if(nDays >= 1 && nDays <= 90){ date = addDays(T, nDays); cut(m[0]); }
     }
     else if((m = clean.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))/))){
       const da = +m[1];
@@ -1345,14 +1464,25 @@ function parseWhen(text){
   }
 
   // 3) 시간 인식
-  if((m = clean.match(/(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
+  if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
     let h = +m[2], mi = m[4] ? 30 : (m[3] ? +m[3] : 0);
-    if(m[1]==="오후" && h<12) h += 12;
-    else if(m[1]==="오전" && h===12) h = 0;
+    if((m[1]==="오후"||m[1]==="저녁"||m[1]==="밤") && h<12) h += 12;
+    else if(m[1]==="낮" && h>=1 && h<=6) h += 12;
+    else if((m[1]==="오전"||m[1]==="아침") && h===12) h = 0;
     else if(!m[1] && h>=1 && h<=6) h += 12;
     if(h<=23){ time = pad(h)+":"+pad(mi); cut(m[0]); }
   } else if((m = clean.match(/(\d{1,2}):(\d{2})/))){
     if(+m[1]<=23 && +m[2]<=59){ time = pad(+m[1])+":"+m[2]; cut(m[0]); }
+  } else if((m = clean.match(/(?:점심\s*전|오전\s*중(?:으로|에)?)/))){
+    time = "11:30"; cut(m[0]);
+  } else if((m = clean.match(/(?:정오|점심\s*시간)/))){
+    time = "12:00"; cut(m[0]);
+  } else if((m = clean.match(/오후\s*중(?:으로|에)?/))){
+    time = "17:00"; cut(m[0]);
+  } else if((m = clean.match(/(?:퇴근\s*전(?:까지)?|일과\s*후)/))){
+    time = "18:00"; cut(m[0]);
+  } else if((m = clean.match(/자정(?:까지)?/))){
+    time = "23:59"; cut(m[0]);
   }
   if(date) clean = clean.replace(/[월화수목금토일]요일/g," ").replace(/(^|\s)(까지|부터|에|내로|안으로|이내에?|안에)(\s|$)/g," ");
   clean = clean.replace(/^(까지|부터|내로|안으로|이내에?)\s*/,"");
@@ -1681,17 +1811,6 @@ async function doDelete(btn){
   const row = btn.closest("[data-row]");
   const it = ITEMS[btn.dataset.key];
   if(!it || row.classList.contains("busy")) return;
-  if(!btn.classList.contains("confirm")){
-    btn.classList.add("confirm");
-    btn.textContent = "삭제 확인?";
-    if(btn._delTimer) clearTimeout(btn._delTimer);
-    btn._delTimer = setTimeout(()=>{
-      btn.classList.remove("confirm");
-      btn.textContent = "삭제";
-    }, 3500);
-    return;
-  }
-  if(btn._delTimer) clearTimeout(btn._delTimer);
   row.classList.add("busy");
   try{
     if(it.kind === "ev"){
@@ -1707,8 +1826,6 @@ async function doDelete(btn){
     showToast("삭제했습니다 · " + it.title);
   }catch(e){
     row.classList.remove("busy");
-    btn.classList.remove("confirm");
-    btn.textContent = "삭제";
     showErr("삭제하지 못했습니다. " + (e.message || String(e)));
   }
 }

@@ -275,119 +275,233 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                 pass
 
     if not dt_iso:
-        m = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
+        m = re.search(r"(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
         if m:
-            dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
-            cut(m.group(0))
+            if m.group(1):
+                try:
+                    dt_iso = date(today.year + 1, int(m.group(2)), int(m.group(3))).isoformat()
+                except ValueError:
+                    dt_iso = None
+            else:
+                dt_iso = _nearest_md(today, int(m.group(2)), int(m.group(3)))
+            if dt_iso:
+                cut(m.group(0))
         else:
             m = re.search(r"(?<!\d)(\d{1,2})\s*[./]\s*(\d{1,2})\.?(?!\d)", clean)
             if m:
                 dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
                 cut(m.group(0))
             else:
-                m = re.search(r"(오늘|내일|모레|글피)", clean)
-                if m:
-                    offset = {"오늘": 0, "내일": 1, "모레": 2, "글피": 3}[m.group(1)]
+                def _shift_month(y0: int, m0: int, delta: int) -> tuple[int, int]:
+                    total = (y0 * 12 + (m0 - 1)) + delta
+                    return total // 12, (total % 12) + 1
+
+                monday = today - timedelta(days=today.weekday())
+
+                # 1) 내년/명년 명시적 날짜
+                if (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)):
+                    try:
+                        dt_iso = date(today.year + 1, int(m.group(1)), int(m.group(2))).isoformat()
+                        cut(m.group(0))
+                    except ValueError:
+                        pass
+                elif (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    mo = int(m.group(1))
+                    if 1 <= mo <= 12:
+                        k = m.group(2)
+                        da = 5 if k == "초" else (15 if k == "중순" else (25 if k == "하순" else calendar.monthrange(today.year + 1, mo)[1]))
+                        dt_iso = date(today.year + 1, mo, da).isoformat()
+                        cut(m.group(0))
+                elif (m := re.search(r"(?:내년|명년)\s*초|(?<![가-힣])연초(?:\s*(?:까지|내로|에))?", clean)):
+                    dt_iso = date(today.year + 1, 1, 2).isoformat()
+                    cut(m.group(0))
+                # 2) 오늘/내일/모레/글피 + 한자어(금일/당일/익일/명일/낼)
+                elif (m := re.search(r"(?<![가-힣])(오늘|금일|당일|내일|익일|명일|낼|모레|글피)(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)", clean)):
+                    offset = {"오늘": 0, "금일": 0, "당일": 0, "내일": 1, "익일": 1, "명일": 1, "낼": 1, "모레": 2, "글피": 3}[m.group(1)]
                     dt_iso = (today + timedelta(days=offset)).isoformat()
                     cut(m.group(0))
-                else:
-                    m = re.search(r"(이번\s*주|다음\s*주|담주)?\s*([월화수목금토일])(?:요일|욜)", clean)
-                    if m:
-                        t_off = DOW_KO.index(m.group(2))
-                        monday = today - timedelta(days=today.weekday())
-                        prefix = m.group(1) or ""
-                        if "다음" in prefix or "담" in prefix:
-                            dt_iso = (monday + timedelta(days=7 + t_off)).isoformat()
-                        elif prefix:
-                            dt_iso = (monday + timedelta(days=t_off)).isoformat()
-                        else:
-                            diff = (t_off - today.weekday() + 7) % 7
-                            dt_iso = (today + timedelta(days=diff)).isoformat()
-                        cut(m.group(0))
+                # 3) 주 + 요일 (요일/욜 생략 포함: 이번주 금, 금주 수, 다음주 화, 차주 월, 다다음주 목 등)
+                elif (m := re.search(r"(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)", clean)):
+                    t_off = DOW_KO.index(m.group(2))
+                    prefix = m.group(1)
+                    if "다다음" in prefix or "차차" in prefix:
+                        dt_iso = (monday + timedelta(days=14 + t_off)).isoformat()
+                    elif any(k in prefix for k in ("다음", "담", "차주", "내주")):
+                        dt_iso = (monday + timedelta(days=7 + t_off)).isoformat()
                     else:
-                        # 상대 기한·말일 표현 (이번주 내로, 다음주까지, 이번달 말일까지, N월 말까지, 연말까지, N일 내로 등)
-                        m = re.search(r"(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)
-                        if m:
-                            monday = today - timedelta(days=today.weekday())
-                            target_off = 4 if today.weekday() <= 4 else 6
-                            dt_iso = (monday + timedelta(days=target_off)).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(?:다음\s*주|담주|차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
-                            monday = today - timedelta(days=today.weekday())
-                            dt_iso = (monday + timedelta(days=11)).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
-                            monday = today - timedelta(days=today.weekday())
-                            dt_iso = (monday + timedelta(days=6)).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(?:이번\s*달|이달|금월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
-                            last_d = calendar.monthrange(today.year, today.month)[1]
-                            dt_iso = date(today.year, today.month, last_d).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
-                            ny, nm = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
-                            last_d = calendar.monthrange(ny, nm)[1]
-                            dt_iso = date(ny, nm, last_d).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(\d{1,2})\s*월\s*(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
-                            mo = int(m.group(1))
-                            if 1 <= mo <= 12:
-                                y = today.year
-                                last_d = calendar.monthrange(y, mo)[1]
-                                cand = date(y, mo, last_d)
-                                if cand < today:
+                        dt_iso = (monday + timedelta(days=t_off)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"([월화수목금토일])(?:요일|욜)", clean)):
+                    t_off = DOW_KO.index(m.group(1))
+                    diff = (t_off - today.weekday() + 7) % 7
+                    dt_iso = (today + timedelta(days=diff)).isoformat()
+                    cut(m.group(0))
+                # 4) 주 단위 마감 표현
+                elif (m := re.search(r"(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
+                    dt_iso = (monday + timedelta(days=18)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    dt_iso = (monday + timedelta(days=13)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
+                    dt_iso = (monday + timedelta(days=11)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)|(?<![가-힣])(?:주\s*내로?|주내|주중\s*(?:내로|까지|에?)))", clean)):
+                    target_off = 4 if today.weekday() <= 4 else 6
+                    dt_iso = (monday + timedelta(days=target_off)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    dt_iso = (monday + timedelta(days=6)).isoformat()
+                    cut(m.group(0))
+                # 5) 월 초/중순/하순/말일 표현 (이번달/다음달/다다음달/N월/월말/월초)
+                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    da = {"초": 5, "중순": 15, "하순": 25}[m.group(1)]
+                    dt_iso = date(today.year, today.month, da).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                    last_d = calendar.monthrange(today.year, today.month)[1]
+                    dt_iso = date(today.year, today.month, last_d).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    ny, nm = _shift_month(today.year, today.month, 1)
+                    da = {"초": 5, "중순": 15, "하순": 25}[m.group(1)]
+                    dt_iso = date(ny, nm, da).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                    ny, nm = _shift_month(today.year, today.month, 1)
+                    last_d = calendar.monthrange(ny, nm)[1]
+                    dt_iso = date(ny, nm, last_d).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    ny, nm = _shift_month(today.year, today.month, 2)
+                    k = m.group(1)
+                    da = {"초": 5, "중순": 15, "하순": 25}[k] if k else calendar.monthrange(ny, nm)[1]
+                    dt_iso = date(ny, nm, da).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    mo = int(m.group(1))
+                    if 1 <= mo <= 12:
+                        k = m.group(2)
+                        y = today.year
+                        da = 5 if k == "초" else (15 if k == "중순" else (25 if k == "하순" else calendar.monthrange(y, mo)[1]))
+                        cand = date(y, mo, da)
+                        if cand < today:
+                            y += 1
+                            da = 5 if k == "초" else (15 if k == "중순" else (25 if k == "하순" else calendar.monthrange(y, mo)[1]))
+                            cand = date(y, mo, da)
+                        dt_iso = cand.isoformat()
+                        cut(m.group(0))
+                # 6) 분기 / 반기 / 연말
+                elif (m := re.search(r"([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|까지|중|에))?", clean)):
+                    q_end = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}[int(m.group(1))]
+                    cand = date(today.year, q_end[0], q_end[1])
+                    if cand < today:
+                        cand = date(today.year + 1, q_end[0], q_end[1])
+                    dt_iso = cand.isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|까지|중|에))?", clean)):
+                    mo, da = (6, 30) if m.group(1) == "상반기" else (12, 31)
+                    cand = date(today.year, mo, da)
+                    if cand < today:
+                        cand = date(today.year + 1, mo, da)
+                    dt_iso = cand.isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)", clean)):
+                    dt_iso = date(today.year, 12, 31).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?<![가-힣0-9])(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    last_d = calendar.monthrange(today.year, today.month)[1]
+                    dt_iso = date(today.year, today.month, last_d).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?<![가-힣0-9])월초(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                    cand = date(today.year, today.month, 5)
+                    if cand < today:
+                        ny, nm = _shift_month(today.year, today.month, 1)
+                        cand = date(ny, nm, 5)
+                    dt_iso = cand.isoformat()
+                    cut(m.group(0))
+                # 7) 상대 오프셋 (이틀/사흘/나흘/닷새/열흘/보름, 일주일/N주, 한달/N개월, N일 내로/뒤)
+                elif (m := re.search(r"(이틀|사흘|나흘|닷새|열흘|보름)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    off = {"이틀": 2, "사흘": 3, "나흘": 4, "닷새": 5, "열흘": 10, "보름": 15}[m.group(1)]
+                    dt_iso = (today + timedelta(days=off)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:일주일|한\s*주일|1\s*주일?)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    dt_iso = (today + timedelta(days=7)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(?:이주일|2\s*주일?)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    dt_iso = (today + timedelta(days=14)).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(\d{1,2})\s*주일?\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    nw = int(m.group(1))
+                    if 1 <= nw <= 12:
+                        dt_iso = (today + timedelta(days=nw * 7)).isoformat()
+                        cut(m.group(0))
+                elif (m := re.search(r"(?:한\s*달|1\s*개월)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    ny, nm = _shift_month(today.year, today.month, 1)
+                    dt_iso = date(ny, nm, min(today.day, calendar.monthrange(ny, nm)[1])).isoformat()
+                    cut(m.group(0))
+                elif (m := re.search(r"(\d{1,2})\s*(?:개월|달)\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    nm_add = int(m.group(1))
+                    if 1 <= nm_add <= 12:
+                        ny, nm = _shift_month(today.year, today.month, nm_add)
+                        dt_iso = date(ny, nm, min(today.day, calendar.monthrange(ny, nm)[1])).isoformat()
+                        cut(m.group(0))
+                elif (m := re.search(r"(\d{1,2})\s*일\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                    n_days = int(m.group(1))
+                    if 1 <= n_days <= 90:
+                        dt_iso = (today + timedelta(days=n_days)).isoformat()
+                        cut(m.group(0))
+                else:
+                    m = re.search(r"(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))", clean)
+                    if m:
+                        da = int(m.group(1))
+                        if 1 <= da <= 31:
+                            mo, y = today.month, today.year
+                            if da < today.day:
+                                mo += 1
+                                if mo > 12:
+                                    mo = 1
                                     y += 1
-                                    cand = date(y, mo, calendar.monthrange(y, mo)[1])
-                                dt_iso = cand.isoformat()
+                            try:
+                                dt_iso = date(y, mo, da).isoformat()
                                 cut(m.group(0))
-                        elif (m := re.search(r"(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)", clean)):
-                            dt_iso = date(today.year, 12, 31).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(?<![가-힣0-9])(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
-                            last_d = calendar.monthrange(today.year, today.month)[1]
-                            dt_iso = date(today.year, today.month, last_d).isoformat()
-                            cut(m.group(0))
-                        elif (m := re.search(r"(\d{1,2})\s*일\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
-                            n_days = int(m.group(1))
-                            if 1 <= n_days <= 90:
-                                dt_iso = (today + timedelta(days=n_days)).isoformat()
-                                cut(m.group(0))
-                        else:
-                            m = re.search(r"(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))", clean)
-                            if m:
-                                da = int(m.group(1))
-                                if 1 <= da <= 31:
-                                    mo, y = today.month, today.year
-                                    if da < today.day:
-                                        mo += 1
-                                        if mo > 12:
-                                            mo = 1
-                                            y += 1
-                                    try:
-                                        dt_iso = date(y, mo, da).isoformat()
-                                        cut(m.group(0))
-                                    except ValueError:
-                                        pass
+                            except ValueError:
+                                pass
 
-    m = re.search(r"(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
+    m = re.search(r"(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
     if m:
         h = int(m.group(2))
         mi = 30 if m.group(4) else (int(m.group(3)) if m.group(3) else 0)
         ampm = m.group(1)
-        if ampm == "오후" and h < 12:
+        if ampm in ("오후", "저녁", "밤") and h < 12:
             h += 12
-        elif ampm == "오전" and h == 12:
+        elif ampm == "낮" and 1 <= h <= 6:
+            h += 12
+        elif ampm in ("오전", "아침") and h == 12:
             h = 0
         elif not ampm and 1 <= h <= 6:
             h += 12
         if 0 <= h <= 23 and 0 <= mi <= 59:
             tm_str = f"{h:02d}:{mi:02d}"
             cut(m.group(0))
-    else:
-        m = re.search(r"(\d{1,2}):(\d{2})", clean)
-        if m and int(m.group(1)) <= 23 and int(m.group(2)) <= 59:
-            tm_str = f"{int(m.group(1)):02d}:{m.group(2)}"
-            cut(m.group(0))
+    elif (m := re.search(r"(\d{1,2}):(\d{2})", clean)) and int(m.group(1)) <= 23 and int(m.group(2)) <= 59:
+        tm_str = f"{int(m.group(1)):02d}:{m.group(2)}"
+        cut(m.group(0))
+    elif (m := re.search(r"(?:점심\s*전|오전\s*중(?:으로|에)?)", clean)):
+        tm_str = "11:30"
+        cut(m.group(0))
+    elif (m := re.search(r"(?:정오|점심\s*시간)", clean)):
+        tm_str = "12:00"
+        cut(m.group(0))
+    elif (m := re.search(r"오후\s*중(?:으로|에)?", clean)):
+        tm_str = "17:00"
+        cut(m.group(0))
+    elif (m := re.search(r"(?:퇴근\s*전(?:까지)?|일과\s*후)", clean)):
+        tm_str = "18:00"
+        cut(m.group(0))
+    elif (m := re.search(r"자정(?:까지)?", clean)):
+        tm_str = "23:59"
+        cut(m.group(0))
 
     if dt_iso:
         clean = re.sub(r"[월화수목금토일](?:요일|욜)", " ", clean)
