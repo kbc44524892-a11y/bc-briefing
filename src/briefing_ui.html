@@ -992,7 +992,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.3</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.4</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -1320,7 +1320,7 @@ function parseWhen(text){
       const mo = +m[1], da = +m[2];
       if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
     }
-    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
       const mo = +m[1];
       if(mo>=1 && mo<=12){
         const k = m[2], da = k==="초"?5:(k==="중순"?15:(k==="하순"?25:daysInMonth(ty+1, mo)));
@@ -1386,7 +1386,7 @@ function parseWhen(text){
       const da = m[1] ? {"초":5,"중순":15,"하순":25}[m[1]] : daysInMonth(ny, nm);
       date = isoOf(ny, nm, da); cut(m[0]);
     }
-    else if((m = clean.match(/(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
       const mo = +m[1];
       if(mo >= 1 && mo <= 12){
         const k = m[2];
@@ -1577,7 +1577,7 @@ function parseEvent(e){
   let state = null, title = s;
   if(m){ title = m[2]; state = /^x$/i.test(m[1]) ? "done" : "open"; }
   return {
-    kind:"ev", id:e.id, date, title, state, rawSummary:s, desc:e.description||"",
+    kind:"ev", id:e.id, recurringId:e.recurringEventId||null, date, title, state, rawSummary:s, desc:e.description||"",
     timed: (e.start && e.start.dateTime) ? e.start.dateTime.slice(11,16) : null,
     endTimed: (e.end && e.end.dateTime) ? e.end.dateTime.slice(11,16) : null,
     dd: dayNum(date)-dayNum(T)
@@ -1684,9 +1684,55 @@ function sec(id,label,rows,collapsible,openDefault){
     (rows.length?rows.join(""):'<div class="empty">없음</div>')+'</div></section>';
 }
 
+function compareEvents(a, b){
+  if(a.date !== b.date) return a.date < b.date ? -1 : 1;
+  const aHasTime = Boolean(a.timed), bHasTime = Boolean(b.timed);
+  if(aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+  if(aHasTime && bHasTime && a.timed !== b.timed) return a.timed < b.timed ? -1 : 1;
+  return (a.title || "").localeCompare(b.title || "", "ko");
+}
+
+function filterFutureRecurring(evs){
+  // 반복 시리즈별 간격/빈도 분석: 매일·평일 고빈도 루틴은 미래(D-1~D-60) 자동 숨김, 매주·격주·매달은 가장 가까운 다음 1회만 유지
+  const groups = new Map();
+  for(const e of evs){
+    if(!e.recurringId) continue;
+    let g = groups.get(e.recurringId);
+    if(!g){ g = { dds: new Set(), highFreq: false }; groups.set(e.recurringId, g); }
+    g.dds.add(e.dd);
+    if(!g.highFreq && /(?:^|[\s(])(?:매일|평일)(?:[\s)]|$)|FREQ=DAILY|BYDAY=MO,TU,WE,TH,FR/i.test(e.rawSummary + " " + e.desc)){
+      g.highFreq = true;
+    }
+  }
+  for(const g of groups.values()){
+    if(g.highFreq) continue;
+    const arr = Array.from(g.dds).sort((a,b)=> a - b);
+    if(arr.length >= 2){
+      let minGap = Infinity, maxGap = 0;
+      for(let i = 1; i < arr.length; i++){
+        const gap = arr[i] - arr[i - 1];
+        if(gap < minGap) minGap = gap;
+        if(gap > maxGap) maxGap = gap;
+      }
+      if((arr.length >= 3 && minGap <= 2 && maxGap <= 3) || (arr.length === 2 && minGap === 1)){
+        g.highFreq = true;
+      }
+    }
+  }
+  const seenFuture = new Set();
+  return evs.filter(e => {
+    if(e.dd < 1 || !e.recurringId) return true;
+    const g = groups.get(e.recurringId);
+    if(g && g.highFreq) return false;
+    if(seenFuture.has(e.recurringId)) return false;
+    seenFuture.add(e.recurringId);
+    return true;
+  });
+}
+
 function render(){
   ITEMS = {};
-  const evs = EVENTS.map(parseEvent).sort((a,b)=> a.date<b.date?-1:a.date>b.date?1:0);
+  const evs = filterFutureRecurring(EVENTS.map(parseEvent).sort(compareEvents));
   const overdue = evs.filter(e=> e.dd<0 && e.state==="open");
   const today   = evs.filter(e=> e.dd===0);
   const near    = evs.filter(e=> e.dd>=1 && e.dd<=7);
@@ -1739,7 +1785,7 @@ function popBadge(){
 }
 
 function refreshBadgesNow(){
-  const evs = EVENTS.map(parseEvent);
+  const evs = filterFutureRecurring(EVENTS.map(parseEvent).sort(compareEvents));
   const overdue = evs.filter(e=> e.dd<0 && e.state==="open");
   const today = evs.filter(e=> e.dd===0);
   const near = evs.filter(e=> e.dd>=1 && e.dd<=7);

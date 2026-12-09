@@ -305,7 +305,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                         cut(m.group(0))
                     except ValueError:
                         pass
-                elif (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
                     mo = int(m.group(1))
                     if 1 <= mo <= 12:
                         k = m.group(2)
@@ -378,7 +378,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                     da = {"초": 5, "중순": 15, "하순": 25}[k] if k else calendar.monthrange(ny, nm)[1]
                     dt_iso = date(ny, nm, da).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(\d{1,2})\s*월\s*(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
                     mo = int(m.group(1))
                     if 1 <= mo <= 12:
                         k = m.group(2)
