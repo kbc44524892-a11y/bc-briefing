@@ -44,6 +44,7 @@ button, input, textarea { font-family: inherit; color: inherit; }
 
 /* 전체 프레임 카드 */
 .shell {
+  position: relative;
   width: 100%; height: 100%;
   background: var(--bg);
   border: 1px solid var(--line-strong);
@@ -67,6 +68,7 @@ body.mode-bar .shell {
   padding: 8px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  contain: layout style;
 }
 body.mode-bar .topbar {
   border-bottom: none;
@@ -95,7 +97,7 @@ body.mode-bar .topbar {
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 3px 6px 3px 10px;
-  transition: border-color .15s, background .15s;
+  contain: layout style;
 }
 .quick-box:focus-within {
   background: var(--surface);
@@ -823,6 +825,45 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
   margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line);
   font-size: 11px; color: var(--faint); display: flex; justify-content: space-between;
 }
+.lnk.del { color: var(--faint); }
+.lnk.del:hover { color: var(--warn); }
+.lnk.del.confirm {
+  color: #ffffff;
+  background: var(--warn);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 700;
+  text-decoration: none;
+}
+/* 창 크기 조절 핸들 (quick / full 모드) */
+.rz { position: absolute; z-index: 40; display: none; }
+body:not(.mode-bar) .rz { display: block; }
+.rz-b {
+  left: 14px; right: 14px; bottom: 0; height: 7px;
+  cursor: ns-resize;
+}
+.rz-b::after {
+  content: "";
+  position: absolute; left: 50%; bottom: 2px;
+  transform: translateX(-50%);
+  width: 38px; height: 3px; border-radius: 999px;
+  background: rgba(136, 146, 160, 0.35);
+  transition: background .15s, width .15s;
+}
+.rz-b:hover::after { background: var(--accent); width: 54px; }
+.rz-r { top: 48px; right: 0; bottom: 14px; width: 6px; cursor: ew-resize; }
+.rz-l { top: 48px; left: 0; bottom: 14px; width: 6px; cursor: ew-resize; }
+.rz-br { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz-br::after {
+  content: "";
+  position: absolute; right: 3px; bottom: 3px;
+  width: 7px; height: 7px;
+  border-right: 2px solid rgba(136, 146, 160, 0.55);
+  border-bottom: 2px solid rgba(136, 146, 160, 0.55);
+  border-radius: 0 0 2px 0;
+}
+.rz-br:hover::after { border-color: var(--accent); }
+.rz-bl { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
 </style>
 </head>
 <body class="mode-bar">
@@ -833,9 +874,9 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
   <div class="topbar">
     <div class="grip" id="drag-grip" data-tip="이동" data-tip-align="left">⋮⋮</div>
     <div class="quick-box">
-      <input type="text" id="note-input" autocomplete="off" placeholder="일정·할 일 입력 (예: 내일 3시 회의)">
+      <input type="text" id="note-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="일정·할 일 입력 (예: 이번주 내로 보고, 이번달 말일까지 제출)">
       <span class="parse-pill" id="parse-pill"></span>
-      <button class="tbtn primary" id="note-add" type="button" title="Enter: 메모 추가 / Ctrl+Enter: 바로 등록">등록</button>
+      <button class="tbtn primary" id="note-add" type="button" title="Enter: 바로 등록 / Shift+Enter: 임시 메모">등록</button>
     </div>
     <button class="tbtn" id="briefing-toggle" type="button" data-tip="브리핑 열기/닫기">
       브리핑 <span class="badge" id="top-badge">0</span>
@@ -897,7 +938,7 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
             <div class="cfg-sec-note">🔒 기본 모드는 외부 전송 없이 내 PC에서만 처리됩니다. API 키를 입력하면 입력 내용이 Google 서버로 전송되므로, 공문·비공개 자료는 API 키를 비워두고 사용하세요.</div>
           </div>
           <label class="cfg-check">
-            <input type="checkbox" id="cfg-clip-popup" checked>
+            <input type="checkbox" id="cfg-clip-popup">
             텍스트 복사 시 마우스 옆 [스마트 일정 정리] 버튼 표시
           </label>
         </div>
@@ -915,7 +956,7 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.1</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.2</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -954,9 +995,9 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
         <div class="help-pane active" data-hpane="input">
           <h3>한 줄 등록</h3>
           <ul>
-            <li><b>Enter</b> — 메모에 담아 날짜·시간 확인 후 등록</li>
-            <li><b>Ctrl+Enter</b> — 날짜 있으면 캘린더, 없으면 할 일(Tasks)로 바로 등록</li>
-            <li>주말 날짜는 <b>직전 근무일</b> 선택 버튼도 함께 뜹니다.</li>
+            <li><b>Enter / 등록</b> — 날짜가 있으면 캘린더, 없으면 할 일(Tasks)로 바로 등록</li>
+            <li><b>Shift+Enter</b> — 임시 메모함에 먼저 보관해 날짜·시간 확인 후 등록</li>
+            <li><b>이번주 내로 · 다음주까지 · 이번달 말일까지 · 3일 내로</b> 같은 마감 표현도 자동 인식합니다.</li>
           </ul>
           <h3>반복 일정</h3>
           <div style="font-size:12px;color:var(--muted);">입력창에 아래 표현을 함께 적으면 구글 캘린더 반복 일정으로 저장됩니다.</div>
@@ -999,9 +1040,10 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
         <div class="help-pane" data-hpane="briefing">
           <h3>브리핑 화면</h3>
           <ul>
-            <li><b>3단계 크기</b> — <b>바</b> → <b>브리핑</b>(오늘·지연·할 일) → <b>더 자세히</b>(D-7~D-60·처리 기록)</li>
+            <li><b>3단계 크기 + 자유 조절</b> — <b>바</b> → <b>브리핑</b> → <b>더 자세히</b> 전환은 물론, 하단·좌우 테두리를 드래그해 원하는 높이·너비로 늘릴 수 있습니다.</li>
+            <li><b>모니터 모서리 고정</b> — 우클릭 메뉴에서 현재 모니터 좌측/우측 상단에 바로 붙일 수 있고, 자세히·간략히 전환 시에도 위치가 유지됩니다.</li>
             <li><b>📄 상세 / 🔗 상세</b> — 추가 내용이나 링크가 있는 항목에만 표시됩니다. 마우스를 올리면 미리 보고, 클릭하면 고정됩니다.</li>
-            <li><b>날짜 옮기기 · 메모</b> — 일정을 미루면 이동 이력이 배지로 남습니다.</li>
+            <li><b>날짜 옮기기 · 메모 · 삭제</b> — 각 항목 하단에서 날짜 이동, 메모 추가, 2단계 안전 삭제를 바로 할 수 있습니다.</li>
             <li><b>처리 기록 검색</b> — 완료·메모·이동 내역을 키워드나 날짜(예: <code>10/20</code>)로 바로 찾습니다.</li>
           </ul>
         </div>
@@ -1025,6 +1067,11 @@ body.mode-bar .topbar .tbtn[data-tip]::after {
     </div>
   </div>
   <div class="det-pop" id="det-pop"></div>
+  <div class="rz rz-b" data-rz="bottom" title="아래로 드래그해 세로 크기 조절"></div>
+  <div class="rz rz-r" data-rz="right"></div>
+  <div class="rz rz-l" data-rz="left"></div>
+  <div class="rz rz-br" data-rz="bottom-right" title="드래그해 크기 조절"></div>
+  <div class="rz rz-bl" data-rz="bottom-left"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1238,6 +1285,55 @@ function parseWhen(text){
       else date = addDays(T, (DOW.indexOf(m[2]) - dow(T) + 7) % 7);
       cut(m[0]);
     }
+    else if((m = clean.match(/(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+      const wIdx = (dow(T) + 6) % 7; // 월=0 .. 일=6
+      const monday = addDays(T, -wIdx);
+      date = addDays(monday, wIdx <= 4 ? 4 : 6);
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(?:다음\s*주|담주|차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+      const monday = addDays(T, -((dow(T) + 6) % 7));
+      date = addDays(monday, 11);
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const monday = addDays(T, -((dow(T) + 6) % 7));
+      date = addDays(monday, 6);
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(?:이번\s*달|이달|금월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+      date = isoOf(ty, tm, daysInMonth(ty, tm));
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+      const ny = tm === 12 ? ty + 1 : ty, nm = tm === 12 ? 1 : tm + 1;
+      date = isoOf(ny, nm, daysInMonth(ny, nm));
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*월\s*(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      const mo = +m[1];
+      if(mo >= 1 && mo <= 12){
+        let y = ty, cand = isoOf(y, mo, daysInMonth(y, mo));
+        if(dayNum(cand) < dayNum(T)){ y += 1; cand = isoOf(y, mo, daysInMonth(y, mo)); }
+        date = cand;
+        cut(m[0]);
+      }
+    }
+    else if((m = clean.match(/(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)/))){
+      date = isoOf(ty, 12, 31);
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(?:^|\s)(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+      date = isoOf(ty, tm, daysInMonth(ty, tm));
+      cut(m[0]);
+    }
+    else if((m = clean.match(/(\d{1,2})\s*일\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)/))){
+      const nDays = +m[1];
+      if(nDays >= 1 && nDays <= 90){
+        date = addDays(T, nDays);
+        cut(m[0]);
+      }
+    }
     else if((m = clean.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))/))){
       const da = +m[1];
       if(da>=1 && da<=31){
@@ -1258,8 +1354,8 @@ function parseWhen(text){
   } else if((m = clean.match(/(\d{1,2}):(\d{2})/))){
     if(+m[1]<=23 && +m[2]<=59){ time = pad(+m[1])+":"+m[2]; cut(m[0]); }
   }
-  if(date) clean = clean.replace(/[월화수목금토일]요일/g," ").replace(/(^|\s)(까지|부터|에)(\s|$)/g," ");
-  clean = clean.replace(/^(까지|부터)\s*/,"");
+  if(date) clean = clean.replace(/[월화수목금토일]요일/g," ").replace(/(^|\s)(까지|부터|에|내로|안으로|이내에?|안에)(\s|$)/g," ");
+  clean = clean.replace(/^(까지|부터|내로|안으로|이내에?)\s*/,"");
   clean = clean.replace(/\s+/g," ").replace(/^[\s,.\-—]+|[\s,.\-—]+$/g,"");
   return { date, time, rrule, rlabel, title: clean || text.trim() };
 }
@@ -1293,7 +1389,7 @@ async function loadMeta(){
   document.getElementById("cfg-cal-id").value = CAL;
   document.getElementById("cfg-task-id").value = TASKLIST;
   document.getElementById("cfg-gemini-key").value = meta.config.gemini_api_key || "";
-  document.getElementById("cfg-clip-popup").checked = meta.config.clip_popup_enabled !== false;
+  document.getElementById("cfg-clip-popup").checked = meta.config.clip_popup_enabled === true;
   if (meta.config.app_version) document.getElementById("cfg-ver-label").textContent = (meta.config.app_name || "BC 브리핑") + " v" + meta.config.app_version;
   if (!meta.config.onboarding_dismissed) document.getElementById("onboard-tip").classList.add("show");
   const opPct = Math.round((meta.config.opacity_idle || 0.88) * 100);
@@ -1433,7 +1529,8 @@ function rowHtml(it, ddHtml, metaHtml, checkable, done){
     '<div class="memolist">'+memosHtml(it.desc,key)+'</div>'+
     '<div class="meta">'+metaHtml+memoTag+detBtn+
     '<button class="lnk" type="button" data-act="tedit" data-key="'+esc(key)+'">제목 수정</button>'+
-    '<button class="lnk" type="button" data-act="memo" data-key="'+esc(key)+'">메모</button></div>'+
+    '<button class="lnk" type="button" data-act="memo" data-key="'+esc(key)+'">메모</button>'+
+    '<button class="lnk del" type="button" data-act="del" data-key="'+esc(key)+'">삭제</button></div>'+
     detCard+
     '<div class="memoslot"></div></div></div>';
 }
@@ -1577,6 +1674,42 @@ async function doCheck(btn){
   }catch(e){
     row.classList.remove("busy");
     showErr("반영하지 못했습니다. " + (e.message || String(e)));
+  }
+}
+
+async function doDelete(btn){
+  const row = btn.closest("[data-row]");
+  const it = ITEMS[btn.dataset.key];
+  if(!it || row.classList.contains("busy")) return;
+  if(!btn.classList.contains("confirm")){
+    btn.classList.add("confirm");
+    btn.textContent = "삭제 확인?";
+    if(btn._delTimer) clearTimeout(btn._delTimer);
+    btn._delTimer = setTimeout(()=>{
+      btn.classList.remove("confirm");
+      btn.textContent = "삭제";
+    }, 3500);
+    return;
+  }
+  if(btn._delTimer) clearTimeout(btn._delTimer);
+  row.classList.add("busy");
+  try{
+    if(it.kind === "ev"){
+      await call(GC, "delete_event", { calendarId: CAL, eventId: it.id });
+      EVENTS = EVENTS.filter(e=> e.id !== it.id);
+    } else {
+      await call(GT, "delete-tasks", { ids: [it.id] });
+      TASKS = TASKS.filter(t=> t.id !== it.id);
+    }
+    render();
+    popBadge();
+    await logHist("삭제", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일");
+    showToast("삭제했습니다 · " + it.title);
+  }catch(e){
+    row.classList.remove("busy");
+    btn.classList.remove("confirm");
+    btn.textContent = "삭제";
+    showErr("삭제하지 못했습니다. " + (e.message || String(e)));
   }
 }
 
@@ -2003,21 +2136,34 @@ function renderHist(){
   list.innerHTML = html;
 }
 
-/* ---------- 실시간 입력 파싱 미리보기 ---------- */
+/* ---------- 실시간 입력 파싱 미리보기 (IME 안전 + 디바운스 최적화) ---------- */
+let _pillTimer = null;
+let _lastPillText = "";
+let _isNoteComposing = false;
+
 function updateParsePill(){
   const val = document.getElementById("note-input").value.trim();
   const pill = document.getElementById("parse-pill");
-  if(!val){ pill.classList.remove("show"); return; }
-  const w = parseWhen(val);
-  if(w.rlabel){
-    pill.textContent = "🔁 " + w.rlabel + (w.time ? " " + w.time : "");
-    pill.classList.add("show");
-  } else if(w.date){
-    pill.textContent = fmt(w.date) + (w.time ? " " + w.time : "");
+  let nextText = "";
+  if(val){
+    const w = parseWhen(val);
+    if(w.rlabel) nextText = "🔁 " + w.rlabel + (w.time ? " " + w.time : "");
+    else if(w.date) nextText = fmt(w.date) + (w.time ? " " + w.time : "");
+  }
+  if(nextText === _lastPillText) return;
+  _lastPillText = nextText;
+  if(nextText){
+    pill.textContent = nextText;
     pill.classList.add("show");
   } else {
     pill.classList.remove("show");
   }
+}
+
+function scheduleParsePill(){
+  if(_isNoteComposing) return;
+  if(_pillTimer) clearTimeout(_pillTimer);
+  _pillTimer = setTimeout(updateParsePill, 150);
 }
 
 /* ---------- 이벤트 바인딩 ---------- */
@@ -2025,7 +2171,19 @@ document.getElementById("drag-grip").addEventListener("mousedown", (e)=>{
   if(e.button === 0 && bridge) bridge.startDrag();
 });
 
-document.getElementById("note-input").addEventListener("input", updateParsePill);
+document.querySelectorAll("[data-rz]").forEach(el=>{
+  el.addEventListener("mousedown", (e)=>{
+    if(e.button === 0 && bridge && bridge.startResize){
+      e.preventDefault();
+      bridge.startResize(el.dataset.rz);
+    }
+  });
+});
+
+const _noteInputEl = document.getElementById("note-input");
+_noteInputEl.addEventListener("compositionstart", ()=>{ _isNoteComposing = true; });
+_noteInputEl.addEventListener("compositionend", ()=>{ _isNoteComposing = false; scheduleParsePill(); });
+_noteInputEl.addEventListener("input", scheduleParsePill);
 document.getElementById("note-input").addEventListener("keydown", (e)=>{
   if(e.key === "Enter" && !e.isComposing){
     e.preventDefault();
@@ -2091,7 +2249,8 @@ document.getElementById("cfg-dir-btn").onclick = async ()=>{
   try{ await apiPost("/api/open-appdata", {}); }catch(_){}
 };
 
-document.getElementById("hist-q").addEventListener("input", (e)=>{ HQ = e.target.value.trim(); renderHist(); });
+let _hqTimer = null;
+document.getElementById("hist-q").addEventListener("input", (e)=>{ const v = e.target.value.trim(); if(_hqTimer) clearTimeout(_hqTimer); _hqTimer = setTimeout(()=>{ HQ = v; renderHist(); }, 150); });
 
 document.addEventListener("click", (ev)=>{
   const jump = ev.target.closest("[data-jump]");
@@ -2117,6 +2276,7 @@ document.addEventListener("click", (ev)=>{
   if(!el) return;
   const act = el.dataset.act;
   if(act==="check") doCheck(el);
+  else if(act==="del") doDelete(el);
   else if(act==="detail"){
     hideDetPopNow();
     const card = el.closest(".body").querySelector(".detail-card");

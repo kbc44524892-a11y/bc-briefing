@@ -75,8 +75,8 @@ MODE_SIZES = {
 }
 
 _DATE_HINT_RE = re.compile(
-    r"(오늘|내일|모레|글피|이번\s*주|다음\s*주|담주|[월화수목금토일](?:요일|욜)|"
-    r"\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}/\d{1,2}|\d{1,2}\s*시|~)"
+    r"(오늘|내일|모레|글피|이번\s*주|금주|다음\s*주|담주|차주|이번\s*달|이달|금월|다음\s*달|내달|말일|월말|연말|"
+    r"[월화수목금토일](?:요일|욜)|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}/\d{1,2}|\d{1,2}\s*시|~)"
 )
 _WORK_KW_RE = re.compile(
     r"(마감|기한|보고|회의|교육|제출|공문|안내|이수|수강|취합|발송|점검|필독|대상|기간|일시|접속|링크|http://|https://)"
@@ -264,13 +264,17 @@ class DesktopBridge(QObject):
             wh.startSystemMove()
 
     @Slot(str)
+    def startResize(self, edge: str) -> None:
+        self._win.start_system_resize(edge)
+
+    @Slot(str)
     def setMode(self, mode: str) -> None:
         self._win.apply_mode(mode)
 
     @Slot(int)
     def setBarHeight(self, height: int) -> None:
         if self._win.current_mode == "bar":
-            w, _ = MODE_SIZES["bar"]
+            w = self._win.width()
             self._win.resize(w, max(54, min(140, int(height))))
             self._win.clamp_to_screen()
 
@@ -325,8 +329,20 @@ class BriefingWidgetWindow(QWidget):
         w_cfg = self._config.get("widget", {})
         self._opacity_idle = float(w_cfg.get("opacity_idle", 0.88))
         self._opacity_hover = float(w_cfg.get("opacity_hover", 1.0))
-        self._clip_popup_enabled = bool(w_cfg.get("clip_popup_enabled", True))
+        self._clip_popup_enabled = bool(w_cfg.get("clip_popup_enabled", False))
         self.current_mode = "bar"
+        self._h_anchor: str | None = w_cfg.get("h_anchor") if w_cfg.get("h_anchor") in ("left", "right") else None
+        self._custom_sizes: dict[str, tuple[int, int]] = {
+            "quick": (
+                max(420, int(w_cfg.get("quick_width") or MODE_SIZES["quick"][0])),
+                max(320, int(w_cfg.get("quick_height") or MODE_SIZES["quick"][1])),
+            ),
+            "full": (
+                max(560, int(w_cfg.get("full_width") or MODE_SIZES["full"][0])),
+                max(420, int(w_cfg.get("full_height") or MODE_SIZES["full"][1])),
+            ),
+        }
+        self._in_mode_switch = False
 
         self._last_clip_text = ""
         self._last_clip_ts = 0.0
@@ -360,6 +376,7 @@ class BriefingWidgetWindow(QWidget):
         layout.addWidget(self.web)
 
         w, h = MODE_SIZES["bar"]
+        self.setMinimumSize(420, 54)
         self.resize(w, h)
         self._restore_position()
         self.setWindowOpacity(self._opacity_idle)
@@ -483,7 +500,16 @@ class BriefingWidgetWindow(QWidget):
         act_hide = QAction("트레이로 숨기기", menu)
         act_hide.triggered.connect(self.hide)
 
-        act_reset = QAction("화면 우측 상단으로 위치 초기화", menu)
+        act_snap_tl = QAction("현재 모니터 좌측 상단에 붙이기", menu)
+        act_snap_tl.triggered.connect(self.snap_top_left)
+
+        act_snap_tr = QAction("현재 모니터 우측 상단에 붙이기", menu)
+        act_snap_tr.triggered.connect(self.snap_top_right)
+
+        act_reset_size = QAction("위젯 크기 기본값으로 초기화", menu)
+        act_reset_size.triggered.connect(self.reset_sizes)
+
+        act_reset = QAction("주 모니터 우측 상단으로 위치 초기화", menu)
         act_reset.triggered.connect(self.reset_position)
 
         act_quit = QAction("위젯 종료", menu)
@@ -493,9 +519,12 @@ class BriefingWidgetWindow(QWidget):
         menu.addAction(act_toggle)
         menu.addAction(act_popup)
         menu.addSeparator()
-        menu.addAction(act_hide)
+        menu.addAction(act_snap_tl)
+        menu.addAction(act_snap_tr)
+        menu.addAction(act_reset_size)
         menu.addAction(act_reset)
         menu.addSeparator()
+        menu.addAction(act_hide)
         menu.addAction(act_quit)
         menu.exec(self.web.mapToGlobal(pos))
 
@@ -567,11 +596,89 @@ class BriefingWidgetWindow(QWidget):
         js = f"if (window.receiveCapturedText) window.receiveCapturedText({json.dumps(text)});"
         self.web.page().runJavaScript(js)
 
+    def _current_screen(self):
+        """현재 위젯이 가장 넓게 걸쳐 있는 모니터를 반환 (멀티모니터 경계 안전)."""
+        fg = self.frameGeometry()
+        best = None
+        best_area = -1
+        for sc in QGuiApplication.screens():
+            inter = fg.intersected(sc.geometry())
+            area = inter.width() * inter.height() if not inter.isEmpty() else 0
+            if area > best_area:
+                best_area = area
+                best = sc
+        if best is not None and best_area > 0:
+            return best
+        return (
+            QGuiApplication.screenAt(fg.topLeft())
+            or QGuiApplication.screenAt(fg.center())
+            or QGuiApplication.primaryScreen()
+        )
+
+    def _detect_h_anchor(self, screen=None) -> str:
+        sc = screen or self._current_screen()
+        if not sc:
+            return "right"
+        avail = sc.availableGeometry()
+        dist_left = abs(self.x() - avail.x())
+        dist_right = abs((avail.x() + avail.width()) - (self.x() + self.width()))
+        return "left" if dist_left <= dist_right else "right"
+
+    def snap_top_left(self) -> None:
+        sc = self._current_screen()
+        if sc:
+            avail = sc.availableGeometry()
+            self._h_anchor = "left"
+            self.move(avail.x(), avail.y())
+            self._flush_position()
+            self.show()
+            self.raise_()
+
+    def snap_top_right(self) -> None:
+        sc = self._current_screen()
+        if sc:
+            avail = sc.availableGeometry()
+            self._h_anchor = "right"
+            self.move(avail.x() + avail.width() - self.width(), avail.y())
+            self._flush_position()
+            self.show()
+            self.raise_()
+
+    def reset_sizes(self) -> None:
+        self._custom_sizes = {
+            "quick": MODE_SIZES["quick"],
+            "full": MODE_SIZES["full"],
+        }
+        w_cfg = self._config.setdefault("widget", {})
+        w_cfg["quick_width"], w_cfg["quick_height"] = MODE_SIZES["quick"]
+        w_cfg["full_width"], w_cfg["full_height"] = MODE_SIZES["full"]
+        save_config(self._config)
+        self.apply_mode(self.current_mode)
+
+    def start_system_resize(self, edge: str) -> None:
+        if self.current_mode == "bar":
+            return
+        wh = self.windowHandle()
+        if wh is None:
+            return
+        edge_map = {
+            "bottom": Qt.Edge.BottomEdge,
+            "right": Qt.Edge.RightEdge,
+            "left": Qt.Edge.LeftEdge,
+            "bottom-right": Qt.Edge.BottomEdge | Qt.Edge.RightEdge,
+            "bottom-left": Qt.Edge.BottomEdge | Qt.Edge.LeftEdge,
+        }
+        qt_edge = edge_map.get(edge)
+        if qt_edge is not None:
+            wh.startSystemResize(qt_edge)
+
     def reset_position(self) -> None:
         screen = QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
-            self.move(avail.right() - self.width() - 24, avail.top() + 24)
+            self._h_anchor = "right"
+            self.move(avail.x() + avail.width() - self.width() - 24, avail.y() + 24)
+            self._flush_position()
             self.show()
             self.raise_()
 
@@ -579,40 +686,77 @@ class BriefingWidgetWindow(QWidget):
         w_cfg = self._config.get("widget", {})
         x, y = w_cfg.get("x"), w_cfg.get("y")
         if x is not None and y is not None:
-            pos = QPoint(int(x), int(y))
-            if QGuiApplication.screenAt(pos) is not None:
-                self.move(pos)
-                self.clamp_to_screen()
+            ix, iy = int(x), int(y)
+            target_screen = (
+                QGuiApplication.screenAt(QPoint(ix + 20, iy + 20))
+                or QGuiApplication.screenAt(QPoint(ix, iy))
+            )
+            if target_screen is not None:
+                self.move(ix, iy)
+                self.clamp_to_screen(target_screen)
+                if self._h_anchor is None:
+                    self._h_anchor = self._detect_h_anchor(target_screen)
                 return
         screen = QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
-            self.move(avail.right() - self.width() - 24, avail.top() + 24)
+            self._h_anchor = "right"
+            self.move(avail.x() + avail.width() - self.width() - 24, avail.y() + 24)
 
-    def clamp_to_screen(self) -> None:
-        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
-        if not screen:
+    def clamp_to_screen(self, screen=None) -> None:
+        sc = screen or self._current_screen()
+        if not sc:
             return
-        avail = screen.availableGeometry()
-        x = min(max(self.x(), avail.left() + 8), avail.right() - self.width() - 8)
-        y = min(max(self.y(), avail.top() + 8), avail.bottom() - self.height() - 8)
-        self.move(x, y)
+        avail = sc.availableGeometry()
+        max_x = avail.x() + max(0, avail.width() - self.width())
+        max_y = avail.y() + max(0, avail.height() - self.height())
+        x = min(max(self.x(), avail.x()), max_x)
+        y = min(max(self.y(), avail.y()), max_y)
+        if x != self.x() or y != self.y():
+            self.move(x, y)
 
     def apply_mode(self, mode: str) -> None:
         if mode not in MODE_SIZES:
             return
+        # 모드 전환 전에 현재 모니터와 좌/우 기준점을 먼저 고정 (멀티모니터/좌측 구석 밀림 방지)
+        screen = self._current_screen()
+        anchor = self._h_anchor or self._detect_h_anchor(screen)
+        self._h_anchor = anchor
+
+        old_left = self.x()
+        old_right = self.x() + self.width()
+        top_edge = self.y()
+
         self.current_mode = mode
-        w, h = MODE_SIZES[mode]
-        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        if mode in self._custom_sizes:
+            w, h = self._custom_sizes[mode]
+        else:
+            w, h = MODE_SIZES[mode]
+
         if screen:
             avail = screen.availableGeometry()
-            w = min(w, avail.width() - 32)
-            h = min(h, avail.height() - 32)
-        right_edge = self.x() + self.width()
-        top_edge = self.y()
-        self.resize(w, h)
-        self.move(right_edge - w, top_edge)
-        self.clamp_to_screen()
+            w = min(w, avail.width())
+            h = min(h, avail.height())
+
+        self._in_mode_switch = True
+        try:
+            if mode == "bar":
+                self.setMinimumSize(420, 54)
+                self.setMaximumSize(1600, 140)
+            elif mode == "quick":
+                self.setMinimumSize(420, 320)
+                self.setMaximumSize(16777215, 16777215)
+            else:
+                self.setMinimumSize(560, 420)
+                self.setMaximumSize(16777215, 16777215)
+
+            self.resize(w, h)
+            new_x = old_left if anchor == "left" else (old_right - w)
+            self.move(new_x, top_edge)
+            self.clamp_to_screen(screen)
+        finally:
+            self._in_mode_switch = False
+
         if mode != "bar":
             self.setWindowOpacity(max(self._opacity_idle, 0.94))
         else:
@@ -635,12 +779,24 @@ class BriefingWidgetWindow(QWidget):
 
     def moveEvent(self, event) -> None:  # type: ignore[override]
         super().moveEvent(event)
-        self._save_pos_timer.start()
+        if not self._in_mode_switch:
+            self._h_anchor = self._detect_h_anchor()
+            self._save_pos_timer.start()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        if not self._in_mode_switch and self.current_mode in ("quick", "full"):
+            self._custom_sizes[self.current_mode] = (self.width(), self.height())
+            self._save_pos_timer.start()
 
     def _flush_position(self) -> None:
         w_cfg = self._config.setdefault("widget", {})
         w_cfg["x"] = self.x()
         w_cfg["y"] = self.y()
+        if self._h_anchor in ("left", "right"):
+            w_cfg["h_anchor"] = self._h_anchor
+        w_cfg["quick_width"], w_cfg["quick_height"] = self._custom_sizes["quick"]
+        w_cfg["full_width"], w_cfg["full_height"] = self._custom_sizes["full"]
         save_config(self._config)
 
 
@@ -683,7 +839,16 @@ def main() -> None:
     act_clip = QAction("복사한 글 업무로 정리", menu)
     act_clip.triggered.connect(win.send_clipboard_to_ui)
 
-    act_reset = QAction("화면 우측 상단으로 위치 초기화", menu)
+    act_snap_tl = QAction("현재 모니터 좌측 상단에 붙이기", menu)
+    act_snap_tl.triggered.connect(win.snap_top_left)
+
+    act_snap_tr = QAction("현재 모니터 우측 상단에 붙이기", menu)
+    act_snap_tr.triggered.connect(win.snap_top_right)
+
+    act_reset_size = QAction("위젯 크기 기본값으로 초기화", menu)
+    act_reset_size.triggered.connect(win.reset_sizes)
+
+    act_reset = QAction("주 모니터 우측 상단으로 위치 초기화", menu)
     act_reset.triggered.connect(win.reset_position)
 
     act_quit = QAction("종료", menu)
@@ -691,6 +856,10 @@ def main() -> None:
 
     menu.addAction(act_show)
     menu.addAction(act_clip)
+    menu.addSeparator()
+    menu.addAction(act_snap_tl)
+    menu.addAction(act_snap_tr)
+    menu.addAction(act_reset_size)
     menu.addAction(act_reset)
     menu.addSeparator()
     menu.addAction(act_quit)

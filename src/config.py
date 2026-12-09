@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 APP_AUTHOR = "김병철"
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 
@@ -34,10 +34,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "widget": {
         "x": None,
         "y": None,
+        "h_anchor": None,
+        "quick_width": 520,
+        "quick_height": 600,
+        "full_width": 820,
+        "full_height": 760,
         "opacity_idle": 0.88,
         "opacity_hover": 1.0,
         "always_on_top": True,
-        "clip_popup_enabled": True,
+        "clip_popup_enabled": False,
         "onboarding_dismissed": False,
     },
 }

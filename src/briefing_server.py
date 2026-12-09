@@ -120,7 +120,7 @@ class BriefingHandler(BaseHTTPRequestHandler):
                         "gemini_model": ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
                         "opacity_idle": float(w_cfg.get("opacity_idle", 0.88)),
                         "always_on_top": bool(w_cfg.get("always_on_top", True)),
-                        "clip_popup_enabled": bool(w_cfg.get("clip_popup_enabled", True)),
+                        "clip_popup_enabled": bool(w_cfg.get("clip_popup_enabled", False)),
                         "onboarding_dismissed": bool(w_cfg.get("onboarding_dismissed", False)),
                         "github_repo": cfg.get("update", {}).get("github_repo") or GITHUB_REPO,
                         "app_name": APP_NAME,
@@ -258,6 +258,9 @@ class BriefingHandler(BaseHTTPRequestHandler):
                     if tool == "update_event":
                         self._send_json(gc.update_event_mcp(inp))
                         return
+                    if tool == "delete_event":
+                        self._send_json(gc.delete_event_mcp(inp))
+                        return
                 elif server in ("Google Tasks", "Todoist"):
                     if tool == "find-tasks":
                         self._send_json(gt.find_tasks_mcp(inp))
@@ -273,6 +276,9 @@ class BriefingHandler(BaseHTTPRequestHandler):
                         return
                     if tool == "uncomplete-tasks":
                         self._send_json(gt.uncomplete_tasks_mcp(inp))
+                        return
+                    if tool == "delete-tasks":
+                        self._send_json(gt.delete_tasks_mcp(inp))
                         return
 
                 self._send_json({"error": f"지원하지 않는 도구: {server}/{tool}"}, code=400)

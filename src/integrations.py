@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import calendar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -304,21 +305,69 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                             dt_iso = (today + timedelta(days=diff)).isoformat()
                         cut(m.group(0))
                     else:
-                        m = re.search(r"(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))", clean)
+                        # 상대 기한·말일 표현 (이번주 내로, 다음주까지, 이번달 말일까지, N월 말까지, 연말까지, N일 내로 등)
+                        m = re.search(r"(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)
                         if m:
-                            da = int(m.group(1))
-                            if 1 <= da <= 31:
-                                mo, y = today.month, today.year
-                                if da < today.day:
-                                    mo += 1
-                                    if mo > 12:
-                                        mo = 1
-                                        y += 1
-                                try:
-                                    dt_iso = date(y, mo, da).isoformat()
-                                    cut(m.group(0))
-                                except ValueError:
-                                    pass
+                            monday = today - timedelta(days=today.weekday())
+                            target_off = 4 if today.weekday() <= 4 else 6
+                            dt_iso = (monday + timedelta(days=target_off)).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(?:다음\s*주|담주|차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
+                            monday = today - timedelta(days=today.weekday())
+                            dt_iso = (monday + timedelta(days=11)).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                            monday = today - timedelta(days=today.weekday())
+                            dt_iso = (monday + timedelta(days=6)).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(?:이번\s*달|이달|금월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                            last_d = calendar.monthrange(today.year, today.month)[1]
+                            dt_iso = date(today.year, today.month, last_d).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                            ny, nm = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
+                            last_d = calendar.monthrange(ny, nm)[1]
+                            dt_iso = date(ny, nm, last_d).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(\d{1,2})\s*월\s*(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                            mo = int(m.group(1))
+                            if 1 <= mo <= 12:
+                                y = today.year
+                                last_d = calendar.monthrange(y, mo)[1]
+                                cand = date(y, mo, last_d)
+                                if cand < today:
+                                    y += 1
+                                    cand = date(y, mo, calendar.monthrange(y, mo)[1])
+                                dt_iso = cand.isoformat()
+                                cut(m.group(0))
+                        elif (m := re.search(r"(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)", clean)):
+                            dt_iso = date(today.year, 12, 31).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(?<![가-힣0-9])(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                            last_d = calendar.monthrange(today.year, today.month)[1]
+                            dt_iso = date(today.year, today.month, last_d).isoformat()
+                            cut(m.group(0))
+                        elif (m := re.search(r"(\d{1,2})\s*일\s*(?:내로|안으로|이내에?|안에|후에?|뒤에?)", clean)):
+                            n_days = int(m.group(1))
+                            if 1 <= n_days <= 90:
+                                dt_iso = (today + timedelta(days=n_days)).isoformat()
+                                cut(m.group(0))
+                        else:
+                            m = re.search(r"(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))", clean)
+                            if m:
+                                da = int(m.group(1))
+                                if 1 <= da <= 31:
+                                    mo, y = today.month, today.year
+                                    if da < today.day:
+                                        mo += 1
+                                        if mo > 12:
+                                            mo = 1
+                                            y += 1
+                                    try:
+                                        dt_iso = date(y, mo, da).isoformat()
+                                        cut(m.group(0))
+                                    except ValueError:
+                                        pass
 
     m = re.search(r"(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
     if m:
@@ -342,15 +391,21 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
 
     if dt_iso:
         clean = re.sub(r"[월화수목금토일](?:요일|욜)", " ", clean)
-        clean = re.sub(r"(^|\s)(까지|부터|에)(\s|$)", " ", clean)
-    clean = re.sub(r"^(까지|부터)\s*", "", clean)
+        clean = re.sub(r"(^|\s)(까지|부터|에|내로|안으로|이내에?|안에)(\s|$)", " ", clean)
+    clean = re.sub(r"^(까지|부터|내로|안으로|이내에?)\s*", "", clean)
     clean = re.sub(r"\s+", " ", clean).strip(" ,.-—·•[]()")
     return dt_iso, tm_str, clean
 
 
 def _strip_past_tense_dates(text: str) -> str:
-    """'지난주', '어제', '작년' 등 과거 언급 구절의 날짜 오인식 방지."""
-    t = re.sub(r"(?:지난\s*(?:주|달|월)|저번\s*주|어제|그제|작년|전년도)[^\n,.!?]{0,18}", " ", text)
+    """'지난주 금요일에', '어제', '작년 12월' 등 과거 날짜 표현만 정밀 제거 (업무명 보존)."""
+    t = re.sub(
+        r"(?:지난\s*(?:주|달|월)|저번\s*주|어제|그제|작년|전년도)"
+        r"(?:\s*(?:[월화수목금토일](?:요일|욜)?|\d{1,2}\s*(?:월|일)|오전|오후|\d{1,2}\s*시))*"
+        r"(?:에|께|쯤)?(?:\s*(?:말씀하신|얘기한|이야기한|보낸|받은|공유한))?",
+        " ",
+        text,
+    )
     return t
 
 
@@ -1065,6 +1120,13 @@ class GoogleCalendarClient:
 
         return svc.events().patch(calendarId=cal_id, eventId=ev_id, body=body).execute()
 
+    def delete_event_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
+        svc = self._service()
+        cal_id = inp.get("calendarId") or self.calendar_id
+        ev_id = inp["eventId"]
+        svc.events().delete(calendarId=cal_id, eventId=ev_id).execute()
+        return {"ok": True, "eventId": ev_id}
+
 
 # ---------- Google Tasks Client ----------
 class GoogleTasksClient:
@@ -1152,3 +1214,11 @@ class GoogleTasksClient:
                 body={"status": "needsAction", "completed": None},
             ).execute()
         return {"ok": True}
+
+    def delete_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
+        svc = self._service()
+        deleted = []
+        for tid in inp.get("ids", []):
+            svc.tasks().delete(tasklist=self.tasklist_id, task=tid).execute()
+            deleted.append(tid)
+        return {"ok": True, "ids": deleted}
