@@ -446,52 +446,45 @@ class BriefingWidgetWindow(QWidget):
             self._clip_popup.hide()
 
     def _on_clipboard_changed(self) -> None:
+        # 일상 복사(Ctrl+C) 시 창을 절대 펼치거나 포커스를 뺏지 않고,
+        # 업무·일정 느낌의 글/캡처일 때만 위젯 ✨ 버튼을 조용히 반짝여 알림
         now = time.monotonic()
         cb = QApplication.clipboard()
-        if cb is None:
+        if cb is None or self.isActiveWindow():
             return
+
+        img = cb.image()
+        if not img.isNull():
+            sig = f"__IMG__:{img.width()}x{img.height()}"
+            if sig == self._last_clip_text and (now - self._last_clip_ts) <= 1.5:
+                return
+            self._last_clip_text = sig
+            self._last_clip_ts = now
+            self.web.page().runJavaScript("if (window.pulseSmartBtn) window.pulseSmartBtn();")
+            return
+
         text = (cb.text() or "").strip()
         if not text:
             return
-
-        if self.isActiveWindow():
-            self._last_clip_text = text
-            self._last_clip_ts = now
-            return
-
-        # 1) Ctrl+C 두 번 따닥 (0.7초 이내 같은 텍스트 재복사) -> 즉시 분석 창 열기
-        if text == self._last_clip_text and (now - self._last_clip_ts) <= 0.7:
-            self._clip_popup.hide()
-            self._last_clip_ts = 0.0
-            self.send_text_to_ui(text)
+        if text == self._last_clip_text and (now - self._last_clip_ts) <= 1.5:
             return
 
         self._last_clip_text = text
         self._last_clip_ts = now
 
-        # 2) 날짜/시간 + 업무 키워드가 함께 있는 공지·일정일 때만 마우스 옆 플로팅 버튼 표시
-        if self._clip_popup_enabled and _looks_like_work_text(text):
-            self._clip_popup.popup_near_cursor(text)
+        if _looks_like_work_text(text):
+            self.web.page().runJavaScript("if (window.pulseSmartBtn) window.pulseSmartBtn();")
 
     def _show_context_menu(self, pos: QPoint) -> None:
         menu = QMenu(self)
 
-        act_clip = QAction("복사한 글 업무로 정리 (Ctrl+C 두 번)", menu)
+        act_clip = QAction("복사한 글·캡처 일정으로 정리", menu)
         act_clip.triggered.connect(self.send_clipboard_to_ui)
 
         act_toggle = QAction("브리핑 펼치기 / 접기", menu)
         act_toggle.triggered.connect(
             lambda: self.web.page().runJavaScript("setMode(MODE === 'bar' ? 'quick' : 'bar');")
         )
-
-        act_popup = QAction("복사 시 [스마트 일정 정리] 팝업 켜기", menu)
-        act_popup.setCheckable(True)
-        act_popup.setChecked(self._clip_popup_enabled)
-        def _toggle_popup(checked: bool) -> None:
-            self.set_clip_popup_enabled(checked)
-            self._config.setdefault("widget", {})["clip_popup_enabled"] = checked
-            save_config(self._config)
-        act_popup.triggered.connect(_toggle_popup)
 
         act_hide = QAction("트레이로 숨기기", menu)
         act_hide.triggered.connect(self.hide)
@@ -504,7 +497,6 @@ class BriefingWidgetWindow(QWidget):
 
         menu.addAction(act_clip)
         menu.addAction(act_toggle)
-        menu.addAction(act_popup)
         menu.addSeparator()
         menu.addAction(act_hide)
         menu.addAction(act_reset)
@@ -784,7 +776,7 @@ def main() -> None:
     win.show()
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
-    tray.setToolTip("BC 브리핑 · Made by 김병철 (Ctrl+C 두 번으로 일정 정리)")
+    tray.setToolTip("BC 브리핑 · Made by 김병철")
     menu = QMenu()
 
     act_show = QAction("위젯 보이기 / 숨기기", menu)
