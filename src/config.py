@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.4.7"
+APP_VERSION = "2.5.0"
 APP_AUTHOR = "김병철"
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 

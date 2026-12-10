@@ -444,7 +444,6 @@ h2.collapsible.closed::before { transform: rotate(-90deg); }
 /* 처리 기록 */
 .full-only { display: block; }
 body.mode-quick .full-only { display: none; }
-#hist-q { width: 100%; padding: 7px 10px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); margin: 4px 0 8px; }
 .hday { font-size: 11.5px; font-weight: 700; color: var(--muted); margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
 .hrow { display: flex; gap: 7px; align-items: baseline; padding: 4px 2px; border-bottom: 1px solid var(--line); }
 .hrow .ht { flex: 0 0 36px; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -1118,7 +1117,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.4.7</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.0</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -1129,7 +1128,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
       <div id="errbox"></div>
       <div class="main-search-wrap">
         <span class="ms-ico">🔍</span>
-        <input type="text" id="main-q" autocomplete="off" spellcheck="false" placeholder="일정·할 일 검색 (제목 · 날짜 · 메모)">
+        <input type="text" id="main-q" autocomplete="off" spellcheck="false" placeholder="일정 · 할 일 · 처리 기록 통합 검색 (제목 · 날짜 · 메모)">
         <button type="button" class="ms-clr" id="main-q-clr" title="검색 지우기">×</button>
       </div>
       <div class="counts" id="counts"></div>
@@ -1137,9 +1136,8 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
       <div id="app"><div class="loading">구글 캘린더와 Google Tasks를 불러오고 있습니다...</div></div>
 
       <section id="hist-sec" class="full-only">
-        <h2 class="collapsible" data-sec="hist">처리 기록 검색<span class="n" id="hist-n">0</span></h2>
+        <h2 class="collapsible" data-sec="hist">처리 기록<span class="n" id="hist-n">0</span></h2>
         <div class="secbody">
-          <input type="search" id="hist-q" autocomplete="off" placeholder="기록 검색 · 예: 회의, 10/20, 날짜 이동">
           <div id="hist-list"></div>
         </div>
       </section>
@@ -1208,7 +1206,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <li><b>3단계 크기 + 자유 조절</b> — <b>바</b> → <b>브리핑</b> → <b>더 자세히</b> 전환은 물론, 바 오른쪽 끝과 펼침 창 하단·모서리를 드래그해 원하는 너비·높이로 늘릴 수 있습니다.</li>
             <li><b>📄 상세 / 🔗 상세</b> — 추가 내용이나 링크가 있는 항목에만 표시됩니다. 마우스를 올리면 미리 보고, 클릭하면 고정됩니다.</li>
             <li><b>날짜 옮기기 · 메모 · 삭제</b> — 각 항목 하단에서 날짜 이동, 메모 추가, 즉시 삭제를 바로 할 수 있습니다.</li>
-            <li><b>일정·할 일 검색</b> — 브리핑 상단 검색창에서 진행 중인 일정·할 일을 제목·날짜·메모로 바로 찾아 수정할 수 있습니다. (하단에는 처리 기록 검색도 제공)</li>
+            <li><b>통합 검색</b> — 브리핑 상단 검색창 하나에서 진행 중인 일정·할 일과 과거 처리 기록까지 제목·날짜·메모로 한 번에 찾아 바로 수정할 수 있습니다.</li>
           </ul>
         </div>
 
@@ -1507,7 +1505,46 @@ function parseWhen(text){
 
   // 2) 단일 날짜 인식 (반복이 없거나, 반복과 함께 명시적 시작 날짜가 적힌 경우)
   if(!rrule){
-    if((m = clean.match(/(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
+    const safeYMD = (y, mo, da)=>{
+      if(y < 2000 || y > 2099 || mo < 1 || mo > 12 || da < 1 || da > 31) return null;
+      return isoOf(y, mo, Math.min(da, daysInMonth(y, mo)));
+    };
+    // 2-0) 변경/연장 화살표 ('4월24일(금) => 5월1일(금)', '5.3 -> 5.7')은 변경 후 날짜 우선
+    if((m = clean.match(/(?:\d{2,4}\s*[.\-\/]\s*)?\d{1,2}\s*(?:월\s*\d{1,2}\s*일|[.\/]\s*\d{1,2}\.?)\s*(?:\([월화수목금토일]\))?\s*(?:=>|->|→)\s*(?:(?:[`'‘’])?(\d{2,4})\s*[.\-\/]\s*)?(\d{1,2})\s*(?:월\s*(\d{1,2})\s*일|[.\/]\s*(\d{1,2})\.?)/))){
+      const rmo = +m[2], rda = +(m[3] || m[4]);
+      if(m[1]){
+        const yVal = m[1].length === 4 ? +m[1] : 2000 + (+m[1]);
+        date = safeYMD(yVal, rmo, rda);
+      } else {
+        date = nearestMD(rmo, rda);
+      }
+      if(date) cut(m[0]);
+    }
+    // 2-1) 기간 표현(~ 2026. 12. 20., ~ '26. 8. 14., ~ 12월 20일, ~ 8. 10.)은 마감일 우선
+    else if((m = clean.match(/~\s*(20\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})\.?/))){
+      date = safeYMD(+m[1], +m[2], +m[3]); if(date) cut(m[0]);
+    }
+    else if((m = clean.match(/~\s*(?:[`'‘’])?(2\d)\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})\.?(?!\d)/))){
+      date = safeYMD(2000 + (+m[1]), +m[2], +m[3]); if(date) cut(m[0]);
+    }
+    else if((m = clean.match(/~\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
+      date = nearestMD(+m[1], +m[2]); if(date) cut(m[0]);
+    }
+    else if((m = clean.match(/~\s*(\d{1,2})\s*[.\/]\s*(\d{1,2})\.?(?!\d)/))){
+      date = nearestMD(+m[1], +m[2]); if(date) cut(m[0]);
+    }
+    // 2-2) 4자리/2자리 연도 정식·약식 날짜 (2026. 5. 8., `26.8.14., '26. 7. 23., 26.4.17.)
+    else if((m = clean.match(/(20\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})\.?/))){
+      date = safeYMD(+m[1], +m[2], +m[3]); if(date) cut(m[0]);
+    }
+    else if((m = clean.match(/(?:^|[^0-9])(?:[`'‘’])?(2\d)\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})\.?(?!\d)/))){
+      date = safeYMD(2000 + (+m[1]), +m[2], +m[3]); if(date) cut(m[0]);
+    }
+    // 2-3) 괄호 내 쉼표 오타 날짜: 금일(11,18 (수)), (11,25, 수)
+    else if((m = clean.match(/\(\s*(\d{1,2})\s*,\s*(\d{1,2})(?:\s*[,(\s]\s*[월화수목금토일]|\s*\))/))){
+      date = nearestMD(+m[1], +m[2]); if(date) cut(m[0]);
+    }
+    else if((m = clean.match(/(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
       if(m[1]){
         const mo = +m[2], da = +m[3];
         if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
@@ -1515,26 +1552,23 @@ function parseWhen(text){
         date = nearestMD(+m[2], +m[3]); cut(m[0]);
       }
     }
-    else if((m = clean.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
-    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
-      const mo = +m[1], da = +m[2];
-      if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
-    }
-    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+    else if((m = clean.match(/(?:^|[^0-9])(\d{1,2})\s*[.\/]\s*(\d{1,2})\.?(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
+    else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|마감|한))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))/))){
       const mo = +m[1];
       if(mo>=1 && mo<=12){
         const k = m[2], da = k==="초"?5:(k==="중순"?15:(k==="하순"?25:daysInMonth(ty+1, mo)));
         date = isoOf(ty+1, mo, da); cut(m[0]);
       }
     }
-    else if((m = clean.match(/(?:내년|명년)\s*초|(?:^|\s)연초(?:\s*(?:까지|내로|에))?/))){
+    else if((m = clean.match(/(?:내년|명년)\s*초|(?:^|\s)연초(?:\s*(?:까지|전까지|내로|에))?/))){
       date = isoOf(ty+1, 1, 2); cut(m[0]);
     }
-    else if((m = clean.match(/(?:^|\s)(오늘|금일|당일|내일|익일|명일|낼|모레|글피)(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)/))){
+    // 2-4) 오늘/내일/모레/글피 + 한자어 + 한국어 마감 접미사 매트릭스 (오늘중으로, 내일내로, 낼전까지 등)
+    else if((m = clean.match(/(?:^|\s)(오늘|금일|당일|내일|익일|명일|낼|모레|글피)(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?(?=[\s,.)!~]|까지|부터|에|오전|오후|아침|점심|저녁|밤|퇴근|\d|$)/))){
       const off = {"오늘":0,"금일":0,"당일":0,"내일":1,"익일":1,"명일":1,"낼":1,"모레":2,"글피":3}[m[1]];
       date = addDays(T, off); cut(m[0]);
     }
-    else if((m = clean.match(/(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)/))){
+    else if((m = clean.match(/(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?(?=[\s,.)!~]|까지|부터|에|오전|오후|아침|점심|저녁|밤|퇴근|\d|$)/))){
       const tOff = (DOW.indexOf(m[2]) + 6) % 7;
       const monday = addDays(T, -((dow(T) + 6) % 7));
       if(/다다음|차차/.test(m[1])) date = addDays(monday, 14 + tOff);
@@ -1542,51 +1576,51 @@ function parseWhen(text){
       else date = addDays(monday, tOff);
       cut(m[0]);
     }
-    else if((m = clean.match(/([월화수목금토일])(?:요일|욜)/))){
+    else if((m = clean.match(/([월화수목금토일])(?:요일|욜)(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?/))){
       date = addDays(T, (DOW.indexOf(m[1]) - dow(T) + 7) % 7);
       cut(m[0]);
     }
-    else if((m = clean.match(/(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+    else if((m = clean.match(/(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
       date = addDays(monday, 18); cut(m[0]);
     }
-    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|중으로|중에?))?/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
       date = addDays(monday, 13); cut(m[0]);
     }
-    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)/))){
+    else if((m = clean.match(/(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
       date = addDays(monday, 11); cut(m[0]);
     }
-    else if((m = clean.match(/(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)|(?:^|\s)(?:주\s*내로?|주내|주중\s*(?:내로|까지|에?)))/))){
+    else if((m = clean.match(/(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)|(?:^|\s)(?:주\s*내로?|주내|주중\s*(?:내로|안으로|중으로|전까지|까지|에?)))/))){
       const wIdx = (dow(T) + 6) % 7;
       const monday = addDays(T, -wIdx);
       date = addDays(monday, wIdx <= 4 ? 4 : 6); cut(m[0]);
     }
-    else if((m = clean.match(/(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:이번\s*)?주말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|중으로|중에?))?/))){
       const monday = addDays(T, -((dow(T) + 6) % 7));
       date = addDays(monday, 6); cut(m[0]);
     }
-    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?/))){
       date = isoOf(ty, tm, {"초":5,"중순":15,"하순":25}[m[1]]); cut(m[0]);
     }
-    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+    else if((m = clean.match(/(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))/))){
       date = isoOf(ty, tm, daysInMonth(ty, tm)); cut(m[0]);
     }
-    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?/))){
       const tot = ty * 12 + tm, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
       date = isoOf(ny, nm, {"초":5,"중순":15,"하순":25}[m[1]]); cut(m[0]);
     }
-    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+    else if((m = clean.match(/(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))/))){
       const tot = ty * 12 + tm, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
       date = isoOf(ny, nm, daysInMonth(ny, nm)); cut(m[0]);
     }
-    else if((m = clean.match(/(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지))(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?/))){
       const tot = ty * 12 + tm + 1, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
       const da = m[1] ? {"초":5,"중순":15,"하순":25}[m[1]] : daysInMonth(ny, nm);
       date = isoOf(ny, nm, da); cut(m[0]);
     }
-    else if((m = clean.match(/(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))/))){
+    else if((m = clean.match(/(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))/))){
       const mo = +m[1];
       if(mo >= 1 && mo <= 12){
         const k = m[2];
@@ -1599,25 +1633,25 @@ function parseWhen(text){
         date = cand; cut(m[0]);
       }
     }
-    else if((m = clean.match(/([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|까지|중|에))?/))){
+    else if((m = clean.match(/([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|전까지|까지|중으로|중에?|에))?/))){
       const qEnd = {1:[3,31],2:[6,30],3:[9,30],4:[12,31]}[+m[1]];
       let cand = isoOf(ty, qEnd[0], qEnd[1]);
       if(dayNum(cand) < dayNum(T)) cand = isoOf(ty+1, qEnd[0], qEnd[1]);
       date = cand; cut(m[0]);
     }
-    else if((m = clean.match(/(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|까지|중|에))?/))){
+    else if((m = clean.match(/(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|전까지|까지|중으로|중에?|에))?/))){
       const [mo, da] = m[1]==="상반기" ? [6,30] : [12,31];
       let cand = isoOf(ty, mo, da);
       if(dayNum(cand) < dayNum(T)) cand = isoOf(ty+1, mo, da);
       date = cand; cut(m[0]);
     }
-    else if((m = clean.match(/(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)/))){
+    else if((m = clean.match(/(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중으로|중에?|전까지|까지))|연말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?)/))){
       date = isoOf(ty, 12, 31); cut(m[0]);
     }
-    else if((m = clean.match(/(?:^|\s)(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:^|\s)(?:월말|말일)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?/))){
       date = isoOf(ty, tm, daysInMonth(ty, tm)); cut(m[0]);
     }
-    else if((m = clean.match(/(?:^|\s)월초(?:\s*(?:까지|내로|안으로|이내에?|에))?/))){
+    else if((m = clean.match(/(?:^|\s)월초(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?/))){
       let cand = isoOf(ty, tm, 5);
       if(dayNum(cand) < dayNum(T)){
         const tot = ty * 12 + tm;
@@ -1653,7 +1687,7 @@ function parseWhen(text){
       const nDays = +m[1];
       if(nDays >= 1 && nDays <= 90){ date = addDays(T, nDays); cut(m[0]); }
     }
-    else if((m = clean.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))/))){
+    else if((m = clean.match(/(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째|차|회))/))){
       const da = +m[1];
       if(da>=1 && da<=31){
         let mo = tm, y = ty;
@@ -1663,7 +1697,7 @@ function parseWhen(text){
     }
   }
 
-  // 3) 시간 인식
+  // 3) 시간 인식 (오전/오후 H:MM 포함)
   if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
     let h = +m[2], mi = m[4] ? 30 : (m[3] ? +m[3] : 0);
     if((m[1]==="오후"||m[1]==="저녁"||m[1]==="밤") && h<12) h += 12;
@@ -1671,9 +1705,13 @@ function parseWhen(text){
     else if((m[1]==="오전"||m[1]==="아침") && h===12) h = 0;
     else if(!m[1] && h>=1 && h<=6) h += 12;
     if(h<=23){ time = pad(h)+":"+pad(mi); cut(m[0]); }
-  } else if((m = clean.match(/(\d{1,2}):(\d{2})/))){
-    if(+m[1]<=23 && +m[2]<=59){ time = pad(+m[1])+":"+m[2]; cut(m[0]); }
-  } else if((m = clean.match(/(?:점심\s*전|오전\s*중(?:으로|에)?)/))){
+  } else if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2}):(\d{2})(?::\d{2})?/))){
+    let h = +m[2], mi = +m[3];
+    if((m[1]==="오후"||m[1]==="저녁"||m[1]==="밤") && h<12) h += 12;
+    else if(m[1]==="낮" && h>=1 && h<=6) h += 12;
+    else if((m[1]==="오전"||m[1]==="아침") && h===12) h = 0;
+    if(h<=23 && mi<=59){ time = pad(h)+":"+pad(mi); cut(m[0]); }
+  } else if((m = clean.match(/(?:점심\s*전(?:까지)?|오전\s*중(?:으로|에)?)/))){
     time = "11:30"; cut(m[0]);
   } else if((m = clean.match(/(?:정오|점심\s*시간)/))){
     time = "12:00"; cut(m[0]);
@@ -1684,8 +1722,8 @@ function parseWhen(text){
   } else if((m = clean.match(/자정(?:까지)?/))){
     time = "23:59"; cut(m[0]);
   }
-  if(date) clean = clean.replace(/[월화수목금토일]요일/g," ").replace(/(^|\s)(까지|부터|에|내로|안으로|이내에?|안에)(\s|$)/g," ");
-  clean = clean.replace(/^(까지|부터|내로|안으로|이내에?)\s*/,"");
+  if(date) clean = clean.replace(/[월화수목금토일](?:요일|욜)/g," ").replace(/(^|\s)(까지|전까지|부터|에|내로|안으로|이내에?|안에|중으로|중에?|마감)(\s|$)/g," ");
+  clean = clean.replace(/^(까지|전까지|부터|내로|안으로|이내에?|중으로|중에?)\s*/,"");
   clean = clean.replace(/\s+/g," ").replace(/^[\s,.\-—]+|[\s,.\-—]+$/g,"");
   return { date, time, rrule, rlabel, title: clean || text.trim() };
 }
@@ -1998,7 +2036,22 @@ function render(){
     const hitEvs = sortDisplayEvents(evs.filter(matchEv));
     const hitTks = sortDisplayTasks(newin.filter(matchTk));
     const rows = hitEvs.map(evRow).concat(hitTks.map(taskRow));
-    document.getElementById("app").innerHTML = sec("search", "검색 결과 · " + esc(mq), rows, false, true);
+    const hitHist = HIST.filter(h => { const hay = histHay(h); return words.every(w => hay.includes(w)); });
+    let sh = sec("search", "검색 결과 · 일정 / 할 일", rows, false, true);
+    if(hitHist.length){
+      let hrows = [], cur = null;
+      for(const h of hitHist.slice(0, 100)){
+        if(h.date !== cur){
+          cur = h.date;
+          hrows.push('<div class="hday">' + esc((cur||"").replace(/-/g,".")) + (cur ? " (" + DOW[dow(cur)] + ")" : "") + '</div>');
+        }
+        hrows.push('<div class="hrow"><span class="ht">' + esc(hhmm(h.at)) + '</span>' +
+          '<span class="tag hk">' + esc(h.kind) + '</span>' +
+          '<span class="hb">' + esc(h.title) + (h.detail ? '<span class="hd">' + esc(h.detail) + '</span>' : "") + '</span></div>');
+      }
+      sh += sec("search-hist", "검색 결과 · 처리 기록", hrows, false, true);
+    }
+    document.getElementById("app").innerHTML = sh;
     return;
   }
 
@@ -2783,8 +2836,7 @@ document.getElementById("cfg-dir-btn").onclick = async ()=>{
   try{ await apiPost("/api/open-appdata", {}); }catch(_){}
 };
 
-let _hqTimer = null;
-document.getElementById("hist-q").addEventListener("input", (e)=>{ const v = e.target.value.trim(); if(_hqTimer) clearTimeout(_hqTimer); _hqTimer = setTimeout(()=>{ HQ = v; renderHist(); }, 150); });
+
 
 document.addEventListener("click", (ev)=>{
   const jump = ev.target.closest("[data-jump]");

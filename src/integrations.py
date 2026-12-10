@@ -240,7 +240,7 @@ def _nearest_md(today: date, mo: int, da: int) -> str | None:
 
 
 def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str | None, str]:
-    clean = text.strip()
+    clean = text.replace("\x00", " ").strip()
     dt_iso: str | None = None
     tm_str: str | None = None
 
@@ -248,13 +248,40 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
         nonlocal clean
         clean = clean.replace(frag, " ", 1)
 
-    # 기간 표현(~ 2026. 12. 20., ~ 12월 20일, ~ 12/20, ~ 12. 20.)이 있으면 마감일(뒤 날짜) 우선
-    m_range = re.search(r"~\s*(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?", clean)
-    if m_range:
+    def _safe_date(y: int, mo: int, da: int) -> str | None:
+        if not (2000 <= y <= 2099 and 1 <= mo <= 12 and 1 <= da <= 31):
+            return None
         try:
-            dt_iso = date(int(m_range.group(1)), int(m_range.group(2)), int(m_range.group(3))).isoformat()
+            return date(y, mo, da).isoformat()
         except ValueError:
-            pass
+            return None
+
+    # 0) 변경/연장 화살표 표현 ('4월24일(금) => 5월1일(금)', '5.3 -> 5.7')은 변경 후 날짜 우선
+    m_rev = re.search(
+        r"(?:\d{2,4}\s*[.\-/]\s*)?\d{1,2}\s*(?:월\s*\d{1,2}\s*일|[./]\s*\d{1,2}\.?)\s*(?:\([월화수목금토일]\))?\s*(?:=>|->|→)\s*"
+        r"(?:(?:[`'‘’])?(\d{2,4})\s*[.\-/]\s*)?(\d{1,2})\s*(?:월\s*(\d{1,2})\s*일|[./]\s*(\d{1,2})\.?)",
+        clean,
+    )
+    if m_rev:
+        ry, rmo = m_rev.group(1), int(m_rev.group(2))
+        rda = int(m_rev.group(3) or m_rev.group(4))
+        if ry:
+            y_val = int(ry) if len(ry) == 4 else 2000 + int(ry)
+            dt_iso = _safe_date(y_val, rmo, rda)
+        else:
+            dt_iso = _nearest_md(today, rmo, rda)
+        if dt_iso:
+            cut(m_rev.group(0))
+
+    # 1) 기간 표현(~ 2026. 12. 20., ~ '26. 8. 14., ~ 12월 20일, ~ 12/20, ~ 12. 20.)은 마감일(뒤 날짜) 우선
+    if not dt_iso:
+        m_range = re.search(r"~\s*(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?", clean)
+        if m_range:
+            dt_iso = _safe_date(int(m_range.group(1)), int(m_range.group(2)), int(m_range.group(3)))
+    if not dt_iso:
+        m_range = re.search(r"~\s*(?:[`'‘’])?(2\d)\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?(?!\d)", clean)
+        if m_range:
+            dt_iso = _safe_date(2000 + int(m_range.group(1)), int(m_range.group(2)), int(m_range.group(3)))
     if not dt_iso:
         m_range = re.search(r"~\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
         if m_range:
@@ -264,24 +291,35 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
         if m_range:
             dt_iso = _nearest_md(today, int(m_range.group(1)), int(m_range.group(2)))
 
-    # 공문서 정식 날짜 (2026. 12. 18. / 2026-12-18 / 2026/12/18)
+    # 2) 공문서 정식 날짜 (2026. 12. 18. / 2026-12-18 / 2026/12/18)
     if not dt_iso:
         m_full = re.search(r"(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?", clean)
         if m_full:
-            try:
-                dt_iso = date(int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3))).isoformat()
+            dt_iso = _safe_date(int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3)))
+            if dt_iso:
                 cut(m_full.group(0))
-            except ValueError:
-                pass
+
+    # 2-b) 공문서 2자리 연도 약식 날짜 (`26.8.14., '26. 7. 23., ‘26. 4. 14., 26. 4. 17.)
+    if not dt_iso:
+        m_yy = re.search(r"(?<![0-9])(?:[`'‘’])?(2\d)\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?(?!\d)", clean)
+        if m_yy:
+            dt_iso = _safe_date(2000 + int(m_yy.group(1)), int(m_yy.group(2)), int(m_yy.group(3)))
+            if dt_iso:
+                cut(m_yy.group(0))
+
+    # 2-c) 괄호 내 쉼표 오타 날짜: 금일(11,18 (수)), (11,25, 수)
+    if not dt_iso:
+        m_ctypo = re.search(r"\(\s*(\d{1,2})\s*,\s*(\d{1,2})(?:\s*[,(\s]\s*[월화수목금토일]|\s*\))", clean)
+        if m_ctypo:
+            dt_iso = _nearest_md(today, int(m_ctypo.group(1)), int(m_ctypo.group(2)))
+            if dt_iso:
+                cut(m_ctypo.group(0))
 
     if not dt_iso:
         m = re.search(r"(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
         if m:
             if m.group(1):
-                try:
-                    dt_iso = date(today.year + 1, int(m.group(2)), int(m.group(3))).isoformat()
-                except ValueError:
-                    dt_iso = None
+                dt_iso = _safe_date(today.year + 1, int(m.group(2)), int(m.group(3)))
             else:
                 dt_iso = _nearest_md(today, int(m.group(2)), int(m.group(3)))
             if dt_iso:
@@ -290,7 +328,8 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
             m = re.search(r"(?<!\d)(\d{1,2})\s*[./]\s*(\d{1,2})\.?(?!\d)", clean)
             if m:
                 dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
-                cut(m.group(0))
+                if dt_iso:
+                    cut(m.group(0))
             else:
                 def _shift_month(y0: int, m0: int, delta: int) -> tuple[int, int]:
                     total = (y0 * 12 + (m0 - 1)) + delta
@@ -300,28 +339,36 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
 
                 # 1) 내년/명년 명시적 날짜
                 if (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)):
-                    try:
-                        dt_iso = date(today.year + 1, int(m.group(1)), int(m.group(2))).isoformat()
+                    dt_iso = _safe_date(today.year + 1, int(m.group(1)), int(m.group(2)))
+                    if dt_iso:
                         cut(m.group(0))
-                    except ValueError:
-                        pass
-                elif (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                elif (m := re.search(r"(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|마감|한))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))", clean)):
                     mo = int(m.group(1))
                     if 1 <= mo <= 12:
                         k = m.group(2)
                         da = 5 if k == "초" else (15 if k == "중순" else (25 if k == "하순" else calendar.monthrange(today.year + 1, mo)[1]))
                         dt_iso = date(today.year + 1, mo, da).isoformat()
                         cut(m.group(0))
-                elif (m := re.search(r"(?:내년|명년)\s*초|(?<![가-힣])연초(?:\s*(?:까지|내로|에))?", clean)):
+                elif (m := re.search(r"(?:내년|명년)\s*초|(?<![가-힣])연초(?:\s*(?:까지|전까지|내로|에))?", clean)):
                     dt_iso = date(today.year + 1, 1, 2).isoformat()
                     cut(m.group(0))
-                # 2) 오늘/내일/모레/글피 + 한자어(금일/당일/익일/명일/낼)
-                elif (m := re.search(r"(?<![가-힣])(오늘|금일|당일|내일|익일|명일|낼|모레|글피)(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)", clean)):
+                # 2) 오늘/내일/모레/글피 + 한자어(금일/당일/익일/명일/낼) + 한국어 마감 접미사 조합 매트릭스
+                elif (m := re.search(
+                    r"(?<![가-힣])(오늘|금일|당일|내일|익일|명일|낼|모레|글피)"
+                    r"(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?"
+                    r"(?=[\s,.)!~]|까지|부터|에|오전|오후|아침|점심|저녁|밤|퇴근|\d|$)",
+                    clean,
+                )):
                     offset = {"오늘": 0, "금일": 0, "당일": 0, "내일": 1, "익일": 1, "명일": 1, "낼": 1, "모레": 2, "글피": 3}[m.group(1)]
                     dt_iso = (today + timedelta(days=offset)).isoformat()
                     cut(m.group(0))
-                # 3) 주 + 요일 (요일/욜 생략 포함: 이번주 금, 금주 수, 다음주 화, 차주 월, 다다음주 목 등)
-                elif (m := re.search(r"(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?(?=[\s,.)]|까지|부터|에|오전|오후|아침|점심|저녁|밤|\d|$)", clean)):
+                # 3) 주 + 요일 (요일/욜 생략 포함 + 마감 접미사 조합)
+                elif (m := re.search(
+                    r"(다다음\s*주|차차주|이번\s*주|금주|다음\s*주|담주|차주|내주)\s*([월화수목금토일])(?:요일|욜)?"
+                    r"(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?"
+                    r"(?=[\s,.)!~]|까지|부터|에|오전|오후|아침|점심|저녁|밤|퇴근|\d|$)",
+                    clean,
+                )):
                     t_off = DOW_KO.index(m.group(2))
                     prefix = m.group(1)
                     if "다다음" in prefix or "차차" in prefix:
@@ -331,54 +378,54 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                     else:
                         dt_iso = (monday + timedelta(days=t_off)).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"([월화수목금토일])(?:요일|욜)", clean)):
+                elif (m := re.search(r"([월화수목금토일])(?:요일|욜)(?:\s*(?:중으로|중에|중|내로|안으로|안에|이내에?|전까지|까지|마감|한))?", clean)):
                     t_off = DOW_KO.index(m.group(1))
                     diff = (t_off - today.weekday() + 7) % 7
                     dt_iso = (today + timedelta(days=diff)).isoformat()
                     cut(m.group(0))
                 # 4) 주 단위 마감 표현
-                elif (m := re.search(r"(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
+                elif (m := re.search(r"(?:다다음\s*주|차차주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)", clean)):
                     dt_iso = (monday + timedelta(days=18)).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*주말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|중으로|중에?))?", clean)):
                     dt_iso = (monday + timedelta(days=13)).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)", clean)):
+                elif (m := re.search(r"(?:다음\s*주|담주|차주|내주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)", clean)):
                     dt_iso = (monday + timedelta(days=11)).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|까지)|(?<![가-힣])(?:주\s*내로?|주내|주중\s*(?:내로|까지|에?)))", clean)):
+                elif (m := re.search(r"(?:(?:이번\s*주|금주)\s*(?:내로|안으로|이내에?|안에|중에?|중으로|말까지|말에?|전까지|까지|마감|한)|(?<![가-힣])(?:주\s*내로?|주내|주중\s*(?:내로|안으로|중으로|까지|전까지|에?)))", clean)):
                     target_off = 4 if today.weekday() <= 4 else 6
                     dt_iso = (monday + timedelta(days=target_off)).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:이번\s*)?주말(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:이번\s*)?주말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|중으로|중에?))?", clean)):
                     dt_iso = (monday + timedelta(days=6)).isoformat()
                     cut(m.group(0))
                 # 5) 월 초/중순/하순/말일 표현 (이번달/다음달/다다음달/N월/월말/월초)
-                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(초|중순|하순)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?", clean)):
                     da = {"초": 5, "중순": 15, "하순": 25}[m.group(1)]
                     dt_iso = date(today.year, today.month, da).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                elif (m := re.search(r"(?:이번\s*달|이달|금월|당월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))", clean)):
                     last_d = calendar.monthrange(today.year, today.month)[1]
                     dt_iso = date(today.year, today.month, last_d).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(초|중순|하순)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?", clean)):
                     ny, nm = _shift_month(today.year, today.month, 1)
                     da = {"초": 5, "중순": 15, "하순": 25}[m.group(1)]
                     dt_iso = date(ny, nm, da).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                elif (m := re.search(r"(?:다음\s*달|내달|익월)\s*(?:(?:말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))", clean)):
                     ny, nm = _shift_month(today.year, today.month, 1)
                     last_d = calendar.monthrange(ny, nm)[1]
                     dt_iso = date(ny, nm, last_d).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?:다다음\s*달|내후월)\s*(?:(초|중순|하순)|(?:말일|마지막\s*날|말)|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지))(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?", clean)):
                     ny, nm = _shift_month(today.year, today.month, 2)
                     k = m.group(1)
                     da = {"초": 5, "중순": 15, "하순": 25}[k] if k else calendar.monthrange(ny, nm)[1]
                     dt_iso = date(ny, nm, da).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|까지))", clean)):
+                elif (m := re.search(r"(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))", clean)):
                     mo = int(m.group(1))
                     if 1 <= mo <= 12:
                         k = m.group(2)
@@ -392,28 +439,28 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                         dt_iso = cand.isoformat()
                         cut(m.group(0))
                 # 6) 분기 / 반기 / 연말
-                elif (m := re.search(r"([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|까지|중|에))?", clean)):
+                elif (m := re.search(r"([1-4])\s*분기(?:\s*(?:말|말일|내로|안으로|이내에?|전까지|까지|중으로|중에?|에))?", clean)):
                     q_end = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}[int(m.group(1))]
                     cand = date(today.year, q_end[0], q_end[1])
                     if cand < today:
                         cand = date(today.year + 1, q_end[0], q_end[1])
                     dt_iso = cand.isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|까지|중|에))?", clean)):
+                elif (m := re.search(r"(상반기|하반기)(?:\s*(?:말|내로|안으로|이내에?|전까지|까지|중으로|중에?|에))?", clean)):
                     mo, da = (6, 30) if m.group(1) == "상반기" else (12, 31)
                     cand = date(today.year, mo, da)
                     if cand < today:
                         cand = date(today.year + 1, mo, da)
                     dt_iso = cand.isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|까지))|연말(?:\s*(?:까지|내로|안으로|이내에?|에))?)", clean)):
+                elif (m := re.search(r"(?:(?:올해|금년)\s*(?:(?:말일|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?|(?:내로|안으로|이내에?|안에|중으로|중에?|전까지|까지))|연말(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?)", clean)):
                     dt_iso = date(today.year, 12, 31).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?<![가-힣0-9])(?:월말|말일)(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?<![가-힣0-9])(?:월말|말일)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?", clean)):
                     last_d = calendar.monthrange(today.year, today.month)[1]
                     dt_iso = date(today.year, today.month, last_d).isoformat()
                     cut(m.group(0))
-                elif (m := re.search(r"(?<![가-힣0-9])월초(?:\s*(?:까지|내로|안으로|이내에?|에))?", clean)):
+                elif (m := re.search(r"(?<![가-힣0-9])월초(?:\s*(?:까지|전까지|내로|안으로|이내에?|에))?", clean)):
                     cand = date(today.year, today.month, 5)
                     if cand < today:
                         ny, nm = _shift_month(today.year, today.month, 1)
@@ -452,7 +499,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                         dt_iso = (today + timedelta(days=n_days)).isoformat()
                         cut(m.group(0))
                 else:
-                    m = re.search(r"(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째))", clean)
+                    m = re.search(r"(?<!\d)(\d{1,2})\s*일(?![가-힣]*\s*(안|동안|간|째|차|회))", clean)
                     if m:
                         da = int(m.group(1))
                         if 1 <= da <= 31:
@@ -462,12 +509,11 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                                 if mo > 12:
                                     mo = 1
                                     y += 1
-                            try:
-                                dt_iso = date(y, mo, da).isoformat()
+                            dt_iso = _safe_date(y, mo, da)
+                            if dt_iso:
                                 cut(m.group(0))
-                            except ValueError:
-                                pass
 
+    # 시간 인식 (오전/오후 H:MM 포함)
     m = re.search(r"(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
     if m:
         h = int(m.group(2))
@@ -484,10 +530,19 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
         if 0 <= h <= 23 and 0 <= mi <= 59:
             tm_str = f"{h:02d}:{mi:02d}"
             cut(m.group(0))
-    elif (m := re.search(r"(\d{1,2}):(\d{2})", clean)) and int(m.group(1)) <= 23 and int(m.group(2)) <= 59:
-        tm_str = f"{int(m.group(1)):02d}:{m.group(2)}"
-        cut(m.group(0))
-    elif (m := re.search(r"(?:점심\s*전|오전\s*중(?:으로|에)?)", clean)):
+    elif (m := re.search(r"(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2}):(\d{2})(?::\d{2})?", clean)):
+        h, mi = int(m.group(2)), int(m.group(3))
+        ampm = m.group(1)
+        if ampm in ("오후", "저녁", "밤") and h < 12:
+            h += 12
+        elif ampm == "낮" and 1 <= h <= 6:
+            h += 12
+        elif ampm in ("오전", "아침") and h == 12:
+            h = 0
+        if 0 <= h <= 23 and 0 <= mi <= 59:
+            tm_str = f"{h:02d}:{mi:02d}"
+            cut(m.group(0))
+    elif (m := re.search(r"(?:점심\s*전(?:까지)?|오전\s*중(?:으로|에)?)", clean)):
         tm_str = "11:30"
         cut(m.group(0))
     elif (m := re.search(r"(?:정오|점심\s*시간)", clean)):
@@ -505,8 +560,8 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
 
     if dt_iso:
         clean = re.sub(r"[월화수목금토일](?:요일|욜)", " ", clean)
-        clean = re.sub(r"(^|\s)(까지|부터|에|내로|안으로|이내에?|안에)(\s|$)", " ", clean)
-    clean = re.sub(r"^(까지|부터|내로|안으로|이내에?)\s*", "", clean)
+        clean = re.sub(r"(^|\s)(까지|전까지|부터|에|내로|안으로|이내에?|안에|중으로|중에?|마감)(\s|$)", " ", clean)
+    clean = re.sub(r"^(까지|전까지|부터|내로|안으로|이내에?|중으로|중에?)\s*", "", clean)
     clean = re.sub(r"\s+", " ", clean).strip(" ,.-—·•[]()")
     return dt_iso, tm_str, clean
 
@@ -525,10 +580,12 @@ def _strip_past_tense_dates(text: str) -> str:
 
 def _clean_colloquial_title(raw: str) -> str:
     """구어체 카톡·메신저 문장에서 앞쪽 인사·호칭과 뒤쪽 부탁 어미를 정리해 핵심 업무명 추출."""
-    t = re.sub(r"\s+", " ", (raw or "")).strip()
+    t = re.sub(r"\s+", " ", (raw or "").replace("\x00", " ")).strip()
+    # RE: / FW: / Fwd: 접두 반복 제거
+    t = re.sub(r"^(?:(?:RE|FW|Fwd)\s*[:：]\s*)+", "", t, flags=re.I).strip()
     # 앞쪽 인사말·호칭 제거 (반복 적용)
     lead_patterns = [
-        r"^(?:안녕하세요|안녕하십니까|수고하십니다|수고하세요|고생하십니다|감사합니다|죄송합니다|실례합니다)[!.,~\s]*",
+        r"^(?:안녕하세요|안녕하십니까|수고하십니다|수고하세요|고생하십니다|감사합니다|죄송합니다|실례합니다|단체메시지\s*양해\s*부탁드립니다)[!.,~\s]*",
         r"^(?:[가-힣]{1,4}\s*)?(?:과장님|팀장님|부장님|차장님|대리님|주임님|주무관님|선생님|교수님|실장님|국장님|원장님|소장님|계장님|담당자님|님)[!,~:\s]*",
         r"^(?:저|저는)\s+[가-힣]{1,5}(?:입니다|예요|에요|인데요|인데)[!.,~\s]*",
         r"^(?:다름이\s*아니라|혹시|저기|그런데|근데|참고로|우선|먼저|아까|방금|조금\s*전(?:에)?|이전(?:에)?)\s*",
@@ -544,19 +601,19 @@ def _clean_colloquial_title(raw: str) -> str:
     # 뒤쪽 구어체 부탁/마무리 어미 정리 (2회 적용)
     for _ in range(2):
         t = re.sub(
-        r"(?:건인데요|건인데|관련해서요|관련해서|관련입니다|부탁드립니다|부탁드려요|부탁해요|부탁합니다|"
-        r"해주시면\s*감사하겠습니다|해주시면\s*좋겠습니다|해\s*주세요|해주세요|주시면\s*감사하겠습니다|"
-        r"확인\s*부탁드립니다|확인\s*부탁드려요|공유\s*부탁드립니다|회신\s*부탁드립니다|"
-        r"전달\s*부탁드립니다|참고\s*부탁드립니다|바랍니다|요청드립니다|요청합니다)[!.,~\s]*$",
-        "",
+            r"(?:건인데요|건인데|관련해서요|관련해서|관련입니다|부탁드립니다|부탁드려요|부탁해요|부탁합니다|"
+            r"해주시면\s*감사하겠습니다|해주시면\s*좋겠습니다|해\s*주세요|해주세요|주시면\s*감사하겠습니다|"
+            r"확인\s*부탁드립니다|확인\s*부탁드려요|공유\s*부탁드립니다|회신\s*부탁드립니다|"
+            r"전달\s*부탁드립니다|참고\s*부탁드립니다|바랍니다|요청드립니다|요청합니다)[!.,~\s]*$",
+            "",
             t,
         ).strip(" ,.-—·•:;")
 
     # 너무 길면 첫 절/문장 기준으로 자연스럽게 압축
-    if len(t) > 45:
+    if len(t) > 48:
         parts = re.split(r"[.!?]|,\s+|\s+(?:그래서|그런데|그리고|또한|아울러)\s+", t)
         cand = next((p.strip() for p in parts if len(p.strip()) >= 4), t)
-        t = cand[:42].rstrip(" ,.-—·•") + ("..." if len(cand) > 42 else "")
+        t = cand[:45].rstrip(" ,.-—·•") + ("..." if len(cand) > 45 else "")
     return t
 
 
@@ -568,6 +625,172 @@ def _strip_official_footer(lines: list[str]) -> list[str]:
             break
         out.append(ln)
     return out or lines
+
+
+_DEADLINE_POS_STRONG = re.compile(
+    r"(?:제출\s*기한|제출\s*시기|제출\s*일|회신\s*기한|신청\s*기한|접수\s*기한|입력\s*기한|마감\s*기한|마감\s*일|제출\s*마감|회신\s*마감)"
+)
+_DEADLINE_POS_HIGH = re.compile(
+    r"(?:회의\s*일시|교육\s*일시|행사\s*일시|일\s*시\s*[:：]|일\s*자\s*[:：]|기\s*한\s*[:：]|지급\s*일\s*[:：]|제출\s*[:：])"
+)
+_DEADLINE_POS_MED = re.compile(
+    r"(?:신청\s*기간|접수\s*기간|입력\s*기간|실시\s*기간|제출\s*기간|수정\s*기간|기\s*간\s*[:：]|"
+    r"까지\s*(?:제출|회신|입력|작성|송부|신청|접수|마감|완료|부탁|확인)|중으로|내로|안으로|이내에?|전까지)"
+)
+_DEADLINE_POS_WEAK = re.compile(r"(?:~|까지|마감|예정|기한엄수)")
+
+_DEADLINE_NEG_STRONG = re.compile(
+    r"(?:보낸\s*날짜|받는\s*날짜|등록\s*일자|결재\s*일자|기안\s*일자|시\s*행\s*[:\s]|접\s*수\s*[:\s]|"
+    r"발간|공포|제정|개정|시행됨|시행\)|기준\s*(?:소속|재직|근무|퇴직|임용|전임|모든)|임기만료|실적\s*기간|적용\s*\(|"
+    r"Copyright|Received|Accepted|Revised|ISSN|eISSN)"
+)
+_DEADLINE_NEG_MED = re.compile(
+    r"(?:^관\s*련\s*[:\s]|추진\s*경과|추진\s*근거|지난\s*주|전\s*월\s*시행|제출\s*완료|선정\s*완료|보고\s*완료)"
+)
+
+
+def _score_deadline_clause(clause: str) -> int:
+    """날짜가 포함된 문장/절의 마감일 적합도 점수 계산 (문맥 기반)."""
+    score = 0
+    if _DEADLINE_POS_STRONG.search(clause):
+        score += 100
+    elif _DEADLINE_POS_HIGH.search(clause):
+        score += 75
+    elif _DEADLINE_POS_MED.search(clause):
+        score += 45
+    elif _DEADLINE_POS_WEAK.search(clause):
+        score += 15
+
+    if _DEADLINE_NEG_STRONG.search(clause):
+        score -= 130
+    if _DEADLINE_NEG_MED.search(clause):
+        score -= 65
+    return score
+
+
+def _pick_best_deadline(lines: list[str], today: date) -> tuple[str | None, str | None]:
+    """문서/메시지 전체 라인에서 문맥 점수가 가장 높은 마감일·일시 선택."""
+    best: tuple[int, int, str, str | None] | None = None
+    clause_idx = 0
+    for ln in lines:
+        # 매우 긴 HWPX 표/요약 줄은 항목 기호 기준으로 절 단위 분리해 정확도 향상
+        sub_clauses = re.split(r"(?=[❍○▪●■□]\s*|\n)", ln) if len(ln) > 180 else [ln]
+        for cl in sub_clauses:
+            cl = cl.strip()
+            if not cl or len(cl) < 2:
+                continue
+            clause_idx += 1
+            if _DEADLINE_NEG_STRONG.search(cl) and not _DEADLINE_POS_STRONG.search(cl):
+                continue
+            d, t, _ = _extract_datetime_from_text(_strip_past_tense_dates(cl), today)
+            if not d:
+                continue
+            sc = _score_deadline_clause(cl)
+            # 2000~2024년 같은 오래된 과거 연도는 지침/추진경과일 가능성이 높으므로 강한 감점
+            try:
+                y_num = int(d[:4])
+                if y_num < today.year - 1:
+                    sc -= 140
+            except ValueError:
+                pass
+            if sc < 0:
+                continue
+            # 동점이면 더 높은 점수 > 더 앞쪽(보통 본문 핵심) 우선
+            cand = (sc, -clause_idx, d, t)
+            if best is None or cand[:2] > best[:2]:
+                best = cand
+    if best:
+        return best[2], best[3]
+    return None, None
+
+
+def _extract_korus_bot_notice(text: str, today: date) -> dict[str, Any] | None:
+    """[공문 제출 안내] 자동 알림 카드 전용 파서."""
+    if "[공문 제출 안내]" not in text and not (
+        re.search(r"공문명\s*[:：]", text) and re.search(r"제출기한\s*[:：]", text)
+    ):
+        return None
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and "\x00" not in ln]
+    if not lines:
+        lines = [ln.replace("\x00", "").strip() for ln in text.splitlines() if ln.strip()]
+
+    title = ""
+    dt_iso, tm_str = None, None
+    for ln in lines:
+        m_t = re.match(r"^공문명\s*[:：]\s*(.+)$", ln)
+        if m_t and len(m_t.group(1).strip()) > len(title):
+            title = m_t.group(1).strip()
+        m_d = re.match(r"^제출기한\s*[:：]\s*(.+)$", ln)
+        if m_d and not dt_iso:
+            d, t, _ = _extract_datetime_from_text(m_d.group(1), today)
+            if d:
+                dt_iso, tm_str = d, t
+
+    # 제출기한 줄에 시간이 없으면 본문 마감 줄에서 시간 보완
+    if dt_iso and not tm_str:
+        _, t2 = _pick_best_deadline(lines, today)
+        if t2:
+            tm_str = t2
+    if not dt_iso:
+        dt_iso, tm_str = _pick_best_deadline(lines, today)
+
+    title = re.sub(r"^[「『\[\(]?", "", title)
+    title = re.sub(r"[」』\]\)]?$", "", title).strip()
+    title = title[:55].rstrip(" .:-") or "공문 제출 안내"
+    return {
+        "title": title,
+        "date": dt_iso,
+        "time": tm_str,
+        "memo": "\n".join(lines).strip(),
+        "target": "calendar" if dt_iso else "task",
+    }
+
+
+def _strip_korus_thread(text: str) -> tuple[str, list[str], bool]:
+    """코러스 메신저 답장 체인 헤더(보낸 날짜/받는 사람 등) 제거 및 원제목 추출."""
+    is_korus = bool(
+        re.search(r"-{5,}\s*원본\s*내용\s*-{5,}", text)
+        or re.search(r"(?:^|\n)\s*(?:보낸|받는)\s*날짜\s*[:：]", text)
+        or "\x00" in text
+    )
+    if not is_korus:
+        return "", [ln.strip() for ln in text.splitlines() if ln.strip()], False
+
+    raw_lines = text.splitlines()
+    best_subj = ""
+    clean_lines: list[str] = []
+
+    def _clean_subj(s: str) -> str:
+        s = s.replace("\x00", "").strip()
+        s = re.sub(r"^(?:(?:RE|FW|Fwd)\s*[:：]\s*)+", "", s, flags=re.I).strip()
+        return s
+
+    # 첫 줄에 \x00이 있으면 메신저 제목줄로 취급
+    start_i = 0
+    if raw_lines and ("\x00" in raw_lines[0] or re.match(r"^(?:RE|FW|Fwd)\s*[:：]", raw_lines[0].strip(), re.I)):
+        c0 = _clean_subj(raw_lines[0])
+        if c0 and len(c0) >= 3:
+            best_subj = c0
+        start_i = 1
+
+    for ln in raw_lines[start_i:]:
+        s = ln.replace("\x00", "").strip()
+        if not s:
+            continue
+        if re.match(r"^-{5,}\s*원본\s*내용\s*-{5,}$", s):
+            continue
+        m_subj = re.match(r"^제\s*목\s*[:：]\s*(.*)$", s)
+        if m_subj:
+            cs = _clean_subj(m_subj.group(1))
+            if len(cs) > len(best_subj):
+                best_subj = cs
+            continue
+        if re.match(r"^(?:(?:보낸|\[이름\])\s*사람|받는\s*사람|참\s*조|(?:보낸|받는)\s*날짜)\s*[:：]", s):
+            continue
+        clean_lines.append(s)
+
+    return best_subj, clean_lines, True
 
 
 def _extract_official_doc(lines: list[str], full_text: str, today: date) -> dict[str, Any] | None:
@@ -590,25 +813,11 @@ def _extract_official_doc(lines: list[str], full_text: str, today: date) -> dict
                 title = ln
                 break
 
-    # 마감/제출기한/일시 라인을 최우선으로 날짜 추출 (수신/시행/관련 헤더 날짜 무시)
-    dt_iso, tm_str = None, None
-    priority_lines = [
+    non_header = [
         ln for ln in body_lines
-        if re.search(r"(?:제출\s*기한|회신\s*기한|마감\s*일?|접수\s*기간|신청\s*기간|교육\s*일시|회의\s*일시|행사\s*일시|일\s*시|기\s*한|기\s*간|까지)", ln)
-        and not re.match(r"^(?:수\s*신|시\s*행|접\s*수|관\s*련|협\s*조)", ln)
+        if not re.match(r"^(?:수\s*신|경\s*유|시\s*행|접\s*수|관\s*련|협\s*조|붙\s*임|우\s*\d)", ln)
     ]
-    for ln in priority_lines:
-        d, t, _ = _extract_datetime_from_text(_strip_past_tense_dates(ln), today)
-        if d:
-            dt_iso, tm_str = d, t
-            break
-
-    if not dt_iso:
-        non_header = [
-            ln for ln in body_lines
-            if not re.match(r"^(?:수\s*신|경\s*유|시\s*행|접\s*수|관\s*련|협\s*조|붙\s*임|우\s*\d)", ln)
-        ]
-        dt_iso, tm_str, _ = _extract_datetime_from_text(_strip_past_tense_dates("\n".join(non_header)), today)
+    dt_iso, tm_str = _pick_best_deadline(non_header, today)
 
     title = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림|재안내)[\]\)]?\s*", "", title).strip()
     title = title[:55].rstrip(" .:-") or body_lines[0][:55]
@@ -622,16 +831,17 @@ def _extract_official_doc(lines: list[str], full_text: str, today: date) -> dict
 
 
 def _parse_single_rule(text: str, today: date) -> dict[str, Any]:
-    dt_iso, tm_str, clean = _extract_datetime_from_text(_strip_past_tense_dates(text), today)
+    clean_raw = text.replace("\x00", " ").strip()
+    dt_iso, tm_str, clean = _extract_datetime_from_text(_strip_past_tense_dates(clean_raw), today)
     polished = _clean_colloquial_title(clean)
-    title = polished or clean or text.strip()[:60]
+    title = polished or clean or clean_raw[:60]
     if len(title) > 60:
         title = title[:57].rstrip() + "..."
     return {
         "title": title,
         "date": dt_iso,
         "time": tm_str,
-        "memo": text.strip() if text.strip() != title else "",
+        "memo": clean_raw if clean_raw != title else "",
         "target": "calendar" if dt_iso else "task",
     }
 
@@ -651,24 +861,59 @@ def _looks_like_single_notice(lines: list[str], full_text: str) -> bool:
     return False
 
 
+_ACK_ONLY_RE = re.compile(
+    r"^(?:(?:네|넵|예|감사합니다|감사드립니다|고맙습니다|확인했습니다|확인하였습니다|확인중입니다|알겠습니다|수고하세요|수고하십니다|죄송합니다|아닙니다|괜찮습니다|오케이|ok|선생님|주무관님|팀장님|과장님)[!.,~^\s;]*)+$",
+    re.I,
+)
+
+
 def _extract_rule_based(text: str, today: date) -> list[dict[str, Any]]:
-    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not text or not text.strip():
+        return []
+
+    # 0) [공문 제출 안내] 정형 카드 최우선
+    bot_notice = _extract_korus_bot_notice(text, today)
+    if bot_notice:
+        return [bot_notice]
+
+    # 1) 코러스 메신저 답장 체인 헤더 제거 (보낸 날짜/받는 사람 노이즈 원천 차단)
+    korus_subj, raw_lines, is_korus = _strip_korus_thread(text)
+    if not raw_lines and korus_subj:
+        raw_lines = [korus_subj]
     if not raw_lines:
         return []
 
-    # 1) 공문서 구조 우선 판별 (수신/제목/시행/제출기한/끝.)
-    official = _extract_official_doc(raw_lines, text, today)
-    if official:
-        return [official]
+    clean_text = "\n".join(raw_lines)
 
-    # 2) 개조식 공지/안내문은 여러 할 일로 쪼개지 않고 1건으로 묶고 링크·방법을 메모에 보존
-    if _looks_like_single_notice(raw_lines, text):
+    # 2) 공문서 구조 우선 판별 (수신/제목/시행/제출기한/끝.)
+    if not is_korus:
+        official = _extract_official_doc(raw_lines, clean_text, today)
+        if official:
+            return [official]
+
+    # 3) 코러스 메신저 또는 개조식 공지/안내문은 1건으로 묶고 문맥 점수로 마감일 추출
+    if is_korus or _looks_like_single_notice(raw_lines, clean_text):
         body_lines = _strip_official_footer(raw_lines)
-        first = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림)[\]\)]?\s*", "", body_lines[0]).strip()
-        first = re.sub(r"^(?:[\-\*\•]\s*|\d+[\.\)]\s*)", "", first).strip()
-        first = _clean_colloquial_title(first) or first
-        dt_iso, tm_str, _ = _extract_datetime_from_text(_strip_past_tense_dates("\n".join(body_lines)), today)
-        title = first[:55].rstrip(" .:-") or body_lines[0][:55]
+        dt_iso, tm_str = _pick_best_deadline(body_lines, today)
+
+        # 제목 후보: 코러스 원제목 > 첫 의미 있는 비인사/비답장 줄
+        title = ""
+        if korus_subj:
+            title = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림|재안내)[\]\)]?\s*", "", korus_subj).strip()
+        if not title:
+            for ln in body_lines:
+                cand = re.sub(r"^[\[\(]?(공지|안내|필독|긴급|알림|재안내)[\]\)]?\s*", "", ln).strip()
+                cand = re.sub(r"^(?:[\-\*\•]\s*|\d+[\.\)]\s*)", "", cand).strip()
+                if not cand or _ACK_ONLY_RE.match(cand) or re.match(r"^\d{1,4}$", cand):
+                    continue
+                cleaned = _clean_colloquial_title(cand)
+                if cleaned and len(cleaned) >= 3 and not _ACK_ONLY_RE.match(cleaned):
+                    title = cleaned
+                    break
+        if not title:
+            title = _clean_colloquial_title(body_lines[0]) or body_lines[0]
+
+        title = title[:55].rstrip(" .:-") or body_lines[0][:55]
         return [
             {
                 "title": title,
