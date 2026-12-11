@@ -1,6 +1,6 @@
 ; BC 브리핑 Windows 설치 프로그램 스크립트 (Inno Setup 6)
 #define MyAppName "BC 브리핑"
-#define MyAppVersion "2.5.0"
+#define MyAppVersion "2.5.1"
 #define MyAppPublisher "김병철"
 #define MyAppExeName "BC_Briefing.exe"
 

@@ -1117,7 +1117,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.0</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.1</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -2237,6 +2237,10 @@ async function saveMemo(key, box, slot, btn){
     slot.innerHTML = "";
     btn.textContent = "저장됨";
     btn.classList.add("saved");
+    setTimeout(() => {
+      btn.textContent = "메모";
+      btn.classList.remove("saved");
+    }, 1400);
     refreshMemoUI(row, it, key);
   }catch(e){
     row.classList.remove("busy");
@@ -2464,8 +2468,10 @@ async function noteToCalendar(nid, mode){
   const day = isBizRoutine ? nextBusinessDay(w.date) : (mode==="prev" ? prevWorkday(w.date) : w.date);
   const moved = day !== w.date && !isBizRoutine;
   const label = DOW[dow(day)];
-  const suffix = w.rlabel ? (w.rlabel + (w.time ? " " + w.time : "")) : (md(day) + " " + label + (w.time ? " " + w.time : ""));
-  const title = "[ ] " + w.title + " (" + suffix + ")";
+  const suffix = isBizRoutine
+    ? (w.time || "")
+    : (w.rlabel ? (w.rlabel + (w.time ? " " + w.time : "")) : (md(day) + " " + label + (w.time ? " " + w.time : "")));
+  const title = "[ ] " + w.title + (suffix ? " (" + suffix + ")" : "");
   const lines = [
     "실제 날짜 — " + day + "(" + label + ")" + (w.time ? " " + w.time : " 종일"),
     w.rlabel ? "반복 — " + w.rlabel + " (" + w.rrule + ")" : null,
