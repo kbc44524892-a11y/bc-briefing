@@ -1117,7 +1117,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.1</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.2</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -2181,27 +2181,57 @@ async function doStar(btn){
   }
 }
 
-async function doDelete(btn){
-  const row = btn.closest("[data-row]");
-  const it = ITEMS[btn.dataset.key];
+async function _execDelete(row, it, deleteSeries){
   if(!it || row.classList.contains("busy")) return;
   row.classList.add("busy");
   try{
     if(it.kind === "ev"){
-      await call(GC, "delete_event", { calendarId: CAL, eventId: it.id });
-      EVENTS = EVENTS.filter(e=> e.id !== it.id);
+      const targetId = (deleteSeries && it.recurringId) ? it.recurringId : it.id;
+      await call(GC, "delete_event", { calendarId: CAL, eventId: targetId });
+      if(deleteSeries && it.recurringId){
+        EVENTS = EVENTS.filter(e=> e.recurringEventId !== it.recurringId && e.id !== it.recurringId && e.id !== it.id);
+      } else {
+        EVENTS = EVENTS.filter(e=> e.id !== it.id);
+      }
     } else {
       await call(GT, "delete-tasks", { ids: [it.id] });
       TASKS = TASKS.filter(t=> t.id !== it.id);
     }
     render();
     popBadge();
-    await logHist("삭제", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일");
-    showToast("삭제했습니다 · " + it.title);
+    const detail = it.kind === "ev"
+      ? (deleteSeries ? "반복 일정 전체 삭제" : "캘린더 일정 " + fmt(it.date))
+      : "Google Tasks 할 일";
+    await logHist("삭제", it.title, detail);
+    showToast((deleteSeries ? "반복 일정 전체를 삭제했습니다 · " : "삭제했습니다 · ") + it.title);
   }catch(e){
     row.classList.remove("busy");
     showErr("삭제하지 못했습니다. " + (e.message || String(e)));
   }
+}
+
+async function doDelete(btn){
+  const row = btn.closest("[data-row]");
+  const it = ITEMS[btn.dataset.key];
+  if(!it || row.classList.contains("busy")) return;
+  if(it.kind === "ev" && it.recurringId){
+    const slot = btn.closest(".body").querySelector(".memoslot");
+    if(slot.querySelector("[data-del-recurring]")){ slot.innerHTML = ""; return; }
+    slot.innerHTML =
+      '<div class="memobox" data-del-recurring>'+
+        '<div style="font-size:12px;color:#475569;margin-bottom:6px">🔁 반복 일정입니다. 어디까지 삭제할까요?</div>'+
+        '<div class="mrow">'+
+          '<button class="btn ghost" type="button" data-del-one>이 날짜만 삭제</button>'+
+          '<button class="btn" type="button" data-del-all style="background:#dc2626;color:#fff;border-color:#dc2626">반복 전체 삭제</button>'+
+          '<button class="btn ghost" type="button" data-del-cancel>취소</button>'+
+        '</div>'+
+      '</div>';
+    slot.querySelector("[data-del-one]").onclick = ()=>{ slot.innerHTML=""; _execDelete(row, it, false); };
+    slot.querySelector("[data-del-all]").onclick = ()=>{ slot.innerHTML=""; _execDelete(row, it, true); };
+    slot.querySelector("[data-del-cancel]").onclick = ()=>{ slot.innerHTML=""; };
+    return;
+  }
+  await _execDelete(row, it, false);
 }
 
 function openMemo(btn){
