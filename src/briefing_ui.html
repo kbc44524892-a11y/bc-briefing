@@ -1117,7 +1117,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.2</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.3</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -1869,7 +1869,7 @@ function meaningfulDetail(desc){
     if(/^원래\s*날짜\s*/.test(t)) return false;
     if(/^근거\s*[—\-:]\s*(사용자\s*즉석\s*메모|메시지\s*블록\s*캡처|Google\s*Tasks)/.test(t)) return false;
     return true;
-  });
+  }).map(ln => ln.replace(/\s*\(RRULE:[^)]+\)/g, "").trim()).filter(Boolean);
   return kept.join("\n").trim();
 }
 function memosHtml(desc, key){
@@ -2504,7 +2504,7 @@ async function noteToCalendar(nid, mode){
   const title = "[ ] " + w.title + (suffix ? " (" + suffix + ")" : "");
   const lines = [
     "실제 날짜 — " + day + "(" + label + ")" + (w.time ? " " + w.time : " 종일"),
-    w.rlabel ? "반복 — " + w.rlabel + " (" + w.rrule + ")" : null,
+    w.rlabel ? "반복 — " + w.rlabel : null,
     moved ? "원래 날짜 " + md(w.date) + "(" + DOW[dow(w.date)] + ")였으나 직전 근무일로 등록" : null,
     "근거 — 사용자 즉석 메모 (" + T + ") 「" + n.text + "」"
   ].filter(Boolean).join("\n");
