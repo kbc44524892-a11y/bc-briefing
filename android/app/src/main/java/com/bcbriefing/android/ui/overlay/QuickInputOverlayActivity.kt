@@ -5,20 +5,28 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.bcbriefing.android.data.auth.AuthTokenResult
 import com.bcbriefing.android.data.auth.GoogleAuthManager
@@ -42,9 +54,10 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /**
- * [위젯 2] 빠른 텍스트 입력 투명 오버레이.
- * 탭 즉시 미니 입력창 + 키보드가 열리며, 실시간 날짜 파싱 배지를 탭해
- * 네이티브 달력으로 날짜를 수동 변경하거나 할 일(Tasks)로 전환할 수 있다.
+ * [위젯 2] 빠른 텍스트 입력 미니 오버레이.
+ * - 다크모드에서도 입력 글자가 선명히 보이도록 #1B2028 텍스트 / #F5F7FA 박스 명시.
+ * - imePadding()으로 키보드 위쪽에 정확히 떠서 입력란과 버튼이 절대 가리지 않음.
+ * - PC .parse-pill 스타일 파란 날짜 알약(#E7F1FA) 탭으로 날짜 수동 변경 및 할 일 전환.
  */
 class QuickInputOverlayActivity : ComponentActivity() {
 
@@ -119,19 +132,43 @@ class QuickInputOverlayActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .imePadding()
+                        .padding(horizontal = 14.dp, vertical = 20.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, Color(0xFFCFD7E3)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                    ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedTextField(
                                 value = text,
                                 onValueChange = { text = it },
-                                placeholder = { Text("예: 내일 오후 3시 회의, 매주 월수 운동") },
+                                placeholder = {
+                                    Text(
+                                        "예: 내일 오후 3시 회의, 매주 월수 운동",
+                                        color = Color(0xFF8892A0),
+                                        fontSize = 14.sp
+                                    )
+                                },
+                                textStyle = TextStyle(color = Color(0xFF1B2028), fontSize = 16.sp),
                                 singleLine = true,
+                                shape = RoundedCornerShape(9.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color(0xFF1B2028),
+                                    unfocusedTextColor = Color(0xFF1B2028),
+                                    cursorColor = Color(0xFF1F5A8A),
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color(0xFFF5F7FA),
+                                    focusedBorderColor = Color(0xFF1F5A8A),
+                                    unfocusedBorderColor = Color(0xFFE2E7EF)
+                                ),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = { submit() }),
                                 modifier = Modifier
@@ -140,7 +177,7 @@ class QuickInputOverlayActivity : ComponentActivity() {
                             )
 
                             errorMsg?.let {
-                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                Text(it, color = Color(0xFFB3342B), fontSize = 12.sp)
                             }
 
                             Row(
@@ -148,9 +185,16 @@ class QuickInputOverlayActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    AssistChip(
-                                        onClick = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // PC .parse-pill 동일 스타일
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFFE7F1FA),
+                                        border = BorderStroke(1.dp, Color(0xFFC5DCF2)),
+                                        modifier = Modifier.clickable {
                                             val init = effectiveDate ?: LocalDate.now()
                                             DatePickerDialog(
                                                 this@QuickInputOverlayActivity,
@@ -162,24 +206,39 @@ class QuickInputOverlayActivity : ComponentActivity() {
                                                 init.monthValue - 1,
                                                 init.dayOfMonth
                                             ).show()
-                                        },
-                                        label = { Text(badgeText) }
-                                    )
+                                        }
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            color = Color(0xFF1F5A8A),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+
                                     if (effectiveDate != null) {
                                         TextButton(onClick = {
                                             forceTask = true
                                             manualDate = null
                                         }) {
-                                            Text("할 일로")
+                                            Text("할 일로", color = Color(0xFF5C6675), fontSize = 12.sp)
                                         }
                                     }
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    TextButton(onClick = { finish() }, enabled = !isSaving) { Text("취소") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(onClick = { finish() }, enabled = !isSaving) {
+                                        Text("취소", color = Color(0xFF5C6675))
+                                    }
                                     Button(
                                         onClick = { submit() },
-                                        enabled = text.isNotBlank() && !isSaving
+                                        enabled = text.isNotBlank() && !isSaving,
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF1F5A8A),
+                                            contentColor = Color.White
+                                        )
                                     ) {
                                         Text(if (isSaving) "저장..." else "등록")
                                     }
