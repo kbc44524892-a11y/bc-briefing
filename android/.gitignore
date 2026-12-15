@@ -1,0 +1,17 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+.idea/
+*.iml
+local.properties
+captures/
+.cxx/
+
+# Secrets & Signing Keys (NEVER commit)
+google-services.json
+*.jks
+*.keystore
+keystore.properties
+*credentials*.json
+*token*.json

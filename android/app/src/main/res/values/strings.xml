@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BC 브리핑</string>
+    <string name="widget_voice_label">BC 브리핑 · 음성 바로 등록</string>
+    <string name="widget_quick_text_label">BC 브리핑 · 빠른 텍스트 입력</string>
+</resources>

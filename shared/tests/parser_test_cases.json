@@ -1,0 +1,49 @@
+{
+  "spec_version": "2.5.3",
+  "base_date": "2026-12-14",
+  "cases": [
+    {
+      "input": "오늘중으로 보고서 회신",
+      "date": "2026-12-14",
+      "time": null,
+      "title": "보고서 회신"
+    },
+    {
+      "input": "낼전까지 견적서 검토",
+      "date": "2026-12-15",
+      "time": null,
+      "title": "견적서 검토"
+    },
+    {
+      "input": "금주안으로 정산 마감",
+      "date": "2026-12-18",
+      "time": null,
+      "title": "정산"
+    },
+    {
+      "input": "내일 오후 3:30 주간 회의",
+      "date": "2026-12-15",
+      "time": "15:30",
+      "title": "주간 회의"
+    },
+    {
+      "input": "`26.8.14. 자료 제출",
+      "date": "2026-08-14",
+      "time": null,
+      "title": "자료 제출"
+    },
+    {
+      "input": "매일 아침 9시 상태 점검",
+      "date": "2026-12-14",
+      "time": "09:00",
+      "rrule": "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+      "title": "상태 점검"
+    },
+    {
+      "input": "노트북 충전기 예비 구매",
+      "date": null,
+      "time": null,
+      "title": "노트북 충전기 예비 구매"
+    }
+  ]
+}
