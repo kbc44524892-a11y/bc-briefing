@@ -9,8 +9,6 @@ import com.bcbriefing.android.data.auth.AuthTokenResult
 import com.bcbriefing.android.data.auth.GoogleAuthManager
 import com.bcbriefing.android.data.repository.BriefingRepository
 import com.bcbriefing.android.data.repository.QuickAddResult
-import com.bcbriefing.android.data.update.AppUpdateManager
-import com.bcbriefing.android.data.update.AvailableUpdate
 import com.bcbriefing.android.domain.compat.BriefingCompatCodec
 import com.bcbriefing.android.domain.compat.BriefingEvent
 import com.bcbriefing.android.domain.compat.BriefingTask
@@ -25,8 +23,6 @@ data class BriefingUiState(
     val isLoading: Boolean = false,
     val isSignedIn: Boolean = false,
     val consentIntent: PendingIntent? = null,
-    val availableUpdate: AvailableUpdate? = null,
-    val isUpdating: Boolean = false,
     val searchQuery: String = "",
     val overdue: List<BriefingEvent> = emptyList(),
     val today: List<BriefingEvent> = emptyList(),
@@ -50,10 +46,6 @@ class BriefingViewModel(
 
     fun initAndLoad(context: Context, forceRefreshToken: Boolean = false) {
         viewModelScope.launch {
-            launch {
-                val upd = runCatching { AppUpdateManager.checkForUpdate() }.getOrNull()
-                _uiState.update { it.copy(availableUpdate = upd) }
-            }
 
             _uiState.update { it.copy(isLoading = true, error = null) }
             when (val auth = GoogleAuthManager.requestAccessToken(context, forceRefreshToken)) {
@@ -92,24 +84,6 @@ class BriefingViewModel(
         _uiState.update { it.copy(consentIntent = null) }
     }
 
-    fun startUpdate(context: Context) {
-        val upd = _uiState.value.availableUpdate ?: return
-        if (!AppUpdateManager.canInstallPackages(context)) {
-            _uiState.update { it.copy(message = "앱 설치 권한을 허용한 뒤 다시 눌러주세요.") }
-            AppUpdateManager.openInstallPermissionSettings(context)
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isUpdating = true, error = null) }
-            runCatching {
-                val apk = AppUpdateManager.downloadApk(context, upd.apkUrl, upd.apkName)
-                AppUpdateManager.launchApkInstaller(context, apk)
-            }.onFailure { e ->
-                _uiState.update { it.copy(error = "업데이트 실패: ${e.message}") }
-            }
-            _uiState.update { it.copy(isUpdating = false) }
-        }
-    }
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }

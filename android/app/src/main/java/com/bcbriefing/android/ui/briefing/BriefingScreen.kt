@@ -78,7 +78,6 @@ private object BcColors {
 fun BriefingScreen(
     state: BriefingUiState,
     onRefresh: () -> Unit,
-    onUpdateClick: () -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleEventDone: (BriefingEvent) -> Unit,
     onToggleEventStar: (BriefingEvent) -> Unit,
@@ -148,16 +147,6 @@ fun BriefingScreen(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            state.availableUpdate?.let { upd ->
-                                TextButton(onClick = onUpdateClick, enabled = !state.isUpdating) {
-                                    Text(
-                                        if (state.isUpdating) "다운로드..." else "⬆ v${upd.version}",
-                                        color = BcColors.Accent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
                             TextButton(onClick = onRefresh) {
                                 Text(
                                     if (state.isSignedIn) "새로고침" else "Google 연결",

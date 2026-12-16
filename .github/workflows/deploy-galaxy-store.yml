@@ -1,0 +1,83 @@
+name: Release & Deploy to Samsung Galaxy Store
+
+on:
+  push:
+    tags:
+      - "android-v*"
+  workflow_dispatch:
+    inputs:
+      submit_to_store:
+        description: "Submit update immediately after upload (true/false)"
+        required: false
+        default: "true"
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Decode Release Keystore (if configured)
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/bc-briefing-release.jks"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "path=$RUNNER_TEMP/bc-briefing-release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_KEYSTORE_B64 secret not set yet; building unsigned/debug-signed fallback."
+          fi
+
+      - name: Run unit tests
+        working-directory: android
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build signed Release APK & AAB
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease bundleRelease --stacktrace
+
+      - name: Upload Release APK & AAB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bc-briefing-android-release
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
+      - name: Deploy APK to Samsung Galaxy Store
+        if: steps.keystore.outputs.configured == 'true'
+        env:
+          GALAXY_STORE_SERVICE_ACCOUNT_ID: ${{ secrets.GALAXY_STORE_SERVICE_ACCOUNT_ID }}
+          GALAXY_STORE_PRIVATE_KEY_B64: ${{ secrets.GALAXY_STORE_PRIVATE_KEY_B64 }}
+          GALAXY_STORE_CONTENT_ID: ${{ secrets.GALAXY_STORE_CONTENT_ID }}
+          GALAXY_STORE_SUBMIT: ${{ github.event.inputs.submit_to_store || 'true' }}
+          APK_PATH: android/app/build/outputs/apk/release/app-release.apk
+        run: |
+          if [ -z "$GALAXY_STORE_SERVICE_ACCOUNT_ID" ] || [ -z "$GALAXY_STORE_PRIVATE_KEY_B64" ] || [ -z "$GALAXY_STORE_CONTENT_ID" ]; then
+            echo "Galaxy Store API secrets not configured yet. Skipping automatic upload (APK artifact is ready)."
+            exit 0
+          fi
+          python3 -m pip install --quiet PyJWT cryptography requests
+          export GALAXY_STORE_PRIVATE_KEY="$(echo "$GALAXY_STORE_PRIVATE_KEY_B64" | base64 -d)"
+          python3 android/scripts/deploy_galaxy_store.py

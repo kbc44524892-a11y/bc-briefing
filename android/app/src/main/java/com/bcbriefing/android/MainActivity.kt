@@ -44,7 +44,6 @@ class MainActivity : ComponentActivity() {
                 BriefingScreen(
                     state = state,
                     onRefresh = { vm.initAndLoad(context, forceRefreshToken = !state.isSignedIn) },
-                    onUpdateClick = { vm.startUpdate(context) },
                     onSearchChange = vm::updateSearchQuery,
                     onToggleEventDone = vm::toggleEventDone,
                     onToggleEventStar = vm::toggleEventStar,
