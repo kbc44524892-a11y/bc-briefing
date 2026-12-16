@@ -13,8 +13,8 @@ android {
         applicationId = "com.bcbriefing.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -42,18 +42,6 @@ android {
         compose = true
         buildConfig = true
     }
-}
-
-// PC 버전 src/briefing_ui.html이 저장소에 있으면 빌드 시 자동으로 assets에 동기화
-val syncPcUiHtml by tasks.registering(Copy::class) {
-    val pcUiFile = rootProject.file("../src/briefing_ui.html")
-    onlyIf { pcUiFile.exists() }
-    from(pcUiFile)
-    into(file("src/main/assets"))
-}
-
-tasks.named("preBuild") {
-    dependsOn(syncPcUiHtml)
 }
 
 dependencies {
