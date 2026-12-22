@@ -1500,33 +1500,38 @@ class GoogleTasksClient:
 
     def find_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
         svc = self._service()
-        resp = (
-            svc.tasks()
-            .list(
-                tasklist=self.tasklist_id,
-                showCompleted=False,
-                showHidden=False,
-                maxResults=100,
-            )
-            .execute()
-        )
         out = []
-        for t in resp.get("items", []):
-            if t.get("status") == "completed":
-                continue
-            out.append(
-                {
-                    "id": str(t.get("id", "")),
-                    "content": t.get("title", ""),
-                    "description": t.get("notes", ""),
-                    "priority": "p4",
-                    "sectionId": None,
-                    "projectId": self.tasklist_id,
-                    "addedAt": t.get("updated", ""),
-                    "due": t.get("due", ""),
-                    "checked": False,
-                }
-            )
+        page_token: str | None = None
+        for _ in range(10):
+            kwargs: dict[str, Any] = {
+                "tasklist": self.tasklist_id,
+                "showCompleted": False,
+                "showHidden": False,
+                "maxResults": 100,
+            }
+            if page_token:
+                kwargs["pageToken"] = page_token
+            resp = svc.tasks().list(**kwargs).execute()
+            for t in resp.get("items", []):
+                if t.get("status") == "completed":
+                    continue
+                raw_notes = (t.get("notes") or "").replace("\r\n", "\n").replace("\r", "\n")
+                out.append(
+                    {
+                        "id": str(t.get("id", "")),
+                        "content": t.get("title", ""),
+                        "description": raw_notes,
+                        "priority": "p4",
+                        "sectionId": None,
+                        "projectId": self.tasklist_id,
+                        "addedAt": t.get("updated", ""),
+                        "due": t.get("due", ""),
+                        "checked": False,
+                    }
+                )
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                break
         return {"tasks": out}
 
     def add_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
@@ -1549,7 +1554,7 @@ class GoogleTasksClient:
             if "content" in t:
                 body["title"] = t["content"]
             if "description" in t:
-                body["notes"] = t["description"]
+                body["notes"] = str(t["description"] or "").replace("\r\n", "\n").replace("\r", "\n")
             res = svc.tasks().patch(tasklist=self.tasklist_id, task=tid, body=body).execute()
             updated.append(res)
         return {"tasks": updated}

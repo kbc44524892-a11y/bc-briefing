@@ -1250,7 +1250,89 @@ let bridge = null;
 let EVENTS = [], TASKS = [], NOTES = [], ITEMS = {};
 let PICK = {}, NOTIME = {}, NBUSY = {};
 let HIST = [], HQ = "", HLIM = 0;
-let lastLoad = 0, loaded = false;
+let lastLoad = 0, loaded = false, isLoadingAll = false;
+let SYNC_EPOCH = 0, IN_FLIGHT_WRITES = 0;
+const RECENT_LOCAL_WRITES = new Map(); // key -> { desc?, content?, summary?, at, epoch }
+const ITEM_WRITE_QUEUES = new Map();   // key -> Promise
+const LOCAL_WRITE_GRACE_MS = 30000;
+
+function normNewlines(s){ return String(s == null ? "" : s).replace(/\r\n?/g, "\n"); }
+function queueItemWrite(key, fn){
+  const prev = ITEM_WRITE_QUEUES.get(key) || Promise.resolve();
+  const next = prev.catch(()=>{}).then(fn);
+  ITEM_WRITE_QUEUES.set(key, next);
+  next.finally(()=>{ if(ITEM_WRITE_QUEUES.get(key) === next) ITEM_WRITE_QUEUES.delete(key); });
+  return next;
+}
+function recordLocalWrite(key, patch){
+  SYNC_EPOCH += 1;
+  const cur = RECENT_LOCAL_WRITES.get(key) || {};
+  RECENT_LOCAL_WRITES.set(key, Object.assign({}, cur, patch, { at: Date.now(), epoch: SYNC_EPOCH }));
+  return SYNC_EPOCH;
+}
+function getCanonicalDesc(it){
+  if(!it) return "";
+  if(it.kind === "ev"){
+    const raw = EVENTS.find(e=> e.id === it.id);
+    if(raw && typeof raw.description === "string") return normNewlines(raw.description);
+  } else {
+    const raw = TASKS.find(t=> t.id === it.id);
+    if(raw && typeof raw.description === "string") return normNewlines(raw.description);
+  }
+  const live = ITEMS[it.kind + ":" + it.id];
+  if(live && typeof live.desc === "string") return normNewlines(live.desc);
+  return normNewlines(it.desc || "");
+}
+function findLiveRow(key, fallbackRow){
+  const rows = document.querySelectorAll("[data-row][data-key]");
+  for(const r of rows){ if(r.dataset.key === key) return r; }
+  return fallbackRow || null;
+}
+function hasActiveInlineEditor(){
+  if(IN_FLIGHT_WRITES > 0) return true;
+  if(document.querySelector("#app [data-row].busy")) return true;
+  if(document.querySelector("#app .memobox textarea, #app .mi textarea")) return true;
+  return false;
+}
+function applyRecentLocalWrites(kind, list, fetchEpoch){
+  const now = Date.now();
+  const arr = Array.isArray(list) ? list : [];
+  for(const item of arr){
+    const key = kind + ":" + item.id;
+    const rec = RECENT_LOCAL_WRITES.get(key);
+    if(!rec) continue;
+    const withinGrace = (now - rec.at) < LOCAL_WRITE_GRACE_MS;
+    const newerThanFetch = rec.epoch > fetchEpoch;
+    if(!withinGrace && !newerThanFetch){
+      if(IN_FLIGHT_WRITES === 0) RECENT_LOCAL_WRITES.delete(key);
+      continue;
+    }
+    let allMatched = true;
+    if(typeof rec.desc === "string"){
+      const srvDesc = normNewlines(item.description || "");
+      if(srvDesc !== rec.desc){
+        item.description = rec.desc;
+        allMatched = false;
+      }
+    }
+    if(kind === "task" && typeof rec.content === "string"){
+      if((item.content || "") !== rec.content){
+        item.content = rec.content;
+        allMatched = false;
+      }
+    }
+    if(kind === "ev" && typeof rec.summary === "string"){
+      if((item.summary || "") !== rec.summary){
+        item.summary = rec.summary;
+        allMatched = false;
+      }
+    }
+    if(allMatched && !newerThanFetch && IN_FLIGHT_WRITES === 0){
+      RECENT_LOCAL_WRITES.delete(key);
+    }
+  }
+  return arr;
+}
 
 /* ---------- PySide6 QWebChannel 브리지 연결 ---------- */
 if (typeof QWebChannel !== "undefined" && window.qt && window.qt.webChannelTransport) {
@@ -1772,19 +1854,23 @@ async function loadMeta(){
   return st;
 }
 async function loadCalendar(){
+  const fetchEpoch = SYNC_EPOCH;
   const cal = await call(GC, "list_events", {
     calendarId: CAL,
     startTime: addDays(T,-14)+"T00:00:00+09:00",
     endTime: addDays(T,60)+"T23:59:59+09:00",
     orderBy: "startTime", pageSize: 250
   });
-  EVENTS = cal.events || [];
+  EVENTS = applyRecentLocalWrites("ev", cal.events || [], fetchEpoch);
 }
 async function loadTasks(){
+  const fetchEpoch = SYNC_EPOCH;
   const resp = await call(GT, "find-tasks", { limit: 100 });
-  TASKS = resp.tasks || [];
+  TASKS = applyRecentLocalWrites("task", resp.tasks || [], fetchEpoch);
 }
 async function loadAll(){
+  if(isLoadingAll) return;
+  isLoadingAll = true;
   T = todayISO();
   document.getElementById("today-label").textContent = T.replace(/-/g,".") + " (" + DOW[dow(T)] + ")";
   try{
@@ -1804,6 +1890,8 @@ async function loadAll(){
   }catch(e){
     if(!loaded) document.getElementById("app").innerHTML = "";
     showErr("데이터를 불러오지 못했습니다. " + (e.message || String(e)));
+  }finally{
+    isLoadingAll = false;
   }
 }
 
@@ -1839,9 +1927,10 @@ function ddCell(d){
   else { if(d<=3) cls+=" near"; txt="D-"+d; }
   return '<div class="'+cls+'">'+txt+'</div>';
 }
-function memoCount(desc){ return (desc.match(/^■ 메모 \(/gm)||[]).length; }
+function memoCount(desc){ return (normNewlines(desc).match(/^■ 메모 \(/gm)||[]).length; }
 function splitDesc(desc){
-  const lines = desc.trim() ? desc.trim().split("\n") : [];
+  const norm = normNewlines(desc);
+  const lines = norm.trim() ? norm.trim().split("\n") : [];
   const pre = [], blocks = [];
   let cur = null;
   for(const ln of lines){
@@ -2254,52 +2343,89 @@ function openMemo(btn){
 }
 
 async function saveMemo(key, box, slot, btn){
-  const it = ITEMS[key];
+  if(box.dataset.saving === "1") return;
   const text = box.querySelector("textarea").value.trim();
   if(!text){ box.querySelector(".mhint").textContent = "내용을 적어주세요."; return; }
-  const row = box.closest("[data-row]");
-  row.classList.add("busy");
+  const saveBtn = box.querySelector("[data-save]");
+  box.dataset.saving = "1";
+  if(saveBtn) saveBtn.disabled = true;
+  const row = findLiveRow(key, box.closest("[data-row]"));
+  if(row) row.classList.add("busy");
   try{
-    const header = "■ 메모 (" + T + ")";
-    const nextDesc = (it.desc ? it.desc.replace(/\s+$/,"") + "\n\n" : "") + header + "\n" + text;
-    await writeDesc(it, nextDesc);
-    await logHist("메모", it.title, text);
-    row.classList.remove("busy");
-    slot.innerHTML = "";
-    btn.textContent = "저장됨";
-    btn.classList.add("saved");
-    setTimeout(() => {
-      btn.textContent = "메모";
-      btn.classList.remove("saved");
-    }, 1400);
-    refreshMemoUI(row, it, key);
+    await queueItemWrite(key, async ()=>{
+      const it = ITEMS[key];
+      if(!it) throw new Error("항목을 찾을 수 없습니다.");
+      const baseDesc = getCanonicalDesc(it);
+      const header = "■ 메모 (" + T + ")";
+      const nextDesc = (baseDesc ? baseDesc.replace(/\s+$/,"") + "\n\n" : "") + header + "\n" + text;
+      await writeDesc(it, nextDesc);
+      await logHist("메모", it.title, text);
+      const liveRow = findLiveRow(key, row);
+      const liveIt = ITEMS[key] || it;
+      if(liveRow){
+        liveRow.classList.remove("busy");
+        const liveSlot = liveRow.querySelector(".memoslot");
+        if(liveSlot) liveSlot.innerHTML = "";
+        refreshMemoUI(liveRow, liveIt, key);
+        const liveBtn = liveRow.querySelector('[data-act="memo"]');
+        if(liveBtn){
+          liveBtn.textContent = "저장됨";
+          liveBtn.classList.add("saved");
+          setTimeout(() => {
+            liveBtn.textContent = "메모";
+            liveBtn.classList.remove("saved");
+          }, 1400);
+        }
+      } else {
+        slot.innerHTML = "";
+      }
+    });
   }catch(e){
-    row.classList.remove("busy");
-    box.querySelector(".mhint").textContent = "저장 실패";
+    delete box.dataset.saving;
+    if(saveBtn) saveBtn.disabled = false;
+    const liveRow = findLiveRow(key, row);
+    if(liveRow) liveRow.classList.remove("busy");
+    const hint = box.querySelector(".mhint");
+    if(hint) hint.textContent = "저장 실패";
     showErr("메모를 저장하지 못했습니다. " + (e.message || String(e)));
   }
 }
 
 async function writeDesc(it, nextDesc){
-  if(it.kind === "ev"){
-    await call(GC, "update_event", { calendarId: CAL, eventId: it.id, description: nextDesc });
-    const rawEv = EVENTS.find(e=> e.id === it.id);
-    if(rawEv) rawEv.description = nextDesc;
-  } else {
-    await call(GT, "update-tasks", { tasks: [{ id: it.id, description: nextDesc }] });
-    const rawTk = TASKS.find(t=> t.id === it.id);
-    if(rawTk) rawTk.description = nextDesc;
+  const cleanDesc = normNewlines(nextDesc);
+  const key = it.kind + ":" + it.id;
+  IN_FLIGHT_WRITES += 1;
+  recordLocalWrite(key, { desc: cleanDesc });
+  try{
+    if(it.kind === "ev"){
+      await call(GC, "update_event", { calendarId: CAL, eventId: it.id, description: cleanDesc });
+      const rawEv = EVENTS.find(e=> e.id === it.id);
+      if(rawEv) rawEv.description = cleanDesc;
+    } else {
+      await call(GT, "update-tasks", { tasks: [{ id: it.id, description: cleanDesc }] });
+      const rawTk = TASKS.find(t=> t.id === it.id);
+      if(rawTk) rawTk.description = cleanDesc;
+    }
+    recordLocalWrite(key, { desc: cleanDesc });
+    it.desc = cleanDesc;
+    if(ITEMS[key]) ITEMS[key].desc = cleanDesc;
+  } finally {
+    IN_FLIGHT_WRITES = Math.max(0, IN_FLIGHT_WRITES - 1);
   }
-  it.desc = nextDesc;
 }
 
 function refreshMemoUI(row, it, key){
-  row.querySelector(".memolist").innerHTML = memosHtml(it.desc, key);
-  const n = splitDesc(it.desc).blocks.filter(b=> b.kind==="memo").length;
+  if(!row || !it) return;
+  const desc = getCanonicalDesc(it);
+  it.desc = desc;
+  const listEl = row.querySelector(".memolist");
+  if(listEl) listEl.innerHTML = memosHtml(desc, key);
+  const n = splitDesc(desc).blocks.filter(b=> b.kind==="memo").length;
   let tag = row.querySelector(".tag.memo");
   if(n && !tag){
     tag = document.createElement("span"); tag.className = "tag memo";
-    const meta = row.querySelector(".meta"); meta.insertBefore(tag, meta.querySelector('[data-act="tedit"]'));
+    const meta = row.querySelector(".meta");
+    if(meta) meta.insertBefore(tag, meta.querySelector('[data-act="tedit"]'));
   }
   if(tag){ if(n) tag.textContent = "메모 " + n; else tag.remove(); }
 }
@@ -2307,31 +2433,49 @@ function refreshMemoUI(row, it, key){
 function openMemoEdit(btn){
   const key = btn.dataset.key, bi = +btn.dataset.bi, it = ITEMS[key]; if(!it) return;
   const row = btn.closest("[data-row]"), card = btn.closest(".mi");
-  const b = splitDesc(it.desc).blocks[bi]; if(!b) return;
+  const b = splitDesc(getCanonicalDesc(it)).blocks[bi]; if(!b) return;
   card.innerHTML = '<div class="mh">'+esc(b.head)+'</div><textarea>'+esc(b.body)+'</textarea>'+
     '<div class="mrow"><button class="btn accent" type="button" data-save>저장</button><button class="btn ghost" type="button" data-cancel>취소</button>'+
     '<button class="btn ghost" type="button" data-del>삭제</button><span class="mhint"></span></div>';
   const ta = card.querySelector("textarea"), hint = card.querySelector(".mhint"), del = card.querySelector("[data-del]");
+  const saveBtn = card.querySelector("[data-save]");
   ta.focus();
-  card.querySelector("[data-cancel]").onclick = ()=> refreshMemoUI(row, it, key);
+  card.querySelector("[data-cancel]").onclick = ()=> refreshMemoUI(findLiveRow(key, row), ITEMS[key] || it, key);
   const run = async (removing)=>{
+    if(card.dataset.saving === "1") return;
     const text = ta.value.replace(/\s+$/,"");
     if(!removing && !text){ hint.textContent = "내용을 적어주세요."; return; }
-    const s = splitDesc(it.desc);
-    if(!s.blocks[bi]){ refreshMemoUI(row, it, key); return; }
-    if(removing) s.blocks.splice(bi,1); else s.blocks[bi].body = text;
-    row.classList.add("busy");
+    card.dataset.saving = "1";
+    if(saveBtn) saveBtn.disabled = true;
+    if(del) del.disabled = true;
+    const curRow = findLiveRow(key, row);
+    if(curRow) curRow.classList.add("busy");
     try{
-      await writeDesc(it, joinDesc(s));
-      await logHist(removing ? "메모 삭제" : "메모 수정", it.title, removing ? b.body : text);
-      row.classList.remove("busy");
-      refreshMemoUI(row, it, key);
+      await queueItemWrite(key, async ()=>{
+        const liveIt = ITEMS[key] || it;
+        const s = splitDesc(getCanonicalDesc(liveIt));
+        if(!s.blocks[bi]){ refreshMemoUI(findLiveRow(key, curRow), liveIt, key); return; }
+        const oldBody = s.blocks[bi].body;
+        if(removing) s.blocks.splice(bi,1); else s.blocks[bi].body = text;
+        await writeDesc(liveIt, joinDesc(s));
+        await logHist(removing ? "메모 삭제" : "메모 수정", liveIt.title, removing ? oldBody : text);
+        const liveRow = findLiveRow(key, curRow);
+        if(liveRow){
+          liveRow.classList.remove("busy");
+          refreshMemoUI(liveRow, ITEMS[key] || liveIt, key);
+        }
+      });
     }catch(e){
-      row.classList.remove("busy"); hint.textContent = "실패";
+      delete card.dataset.saving;
+      if(saveBtn) saveBtn.disabled = false;
+      if(del) del.disabled = false;
+      const liveRow = findLiveRow(key, curRow);
+      if(liveRow) liveRow.classList.remove("busy");
+      hint.textContent = "실패";
       showErr("메모를 고치지 못했습니다. " + (e.message || String(e)));
     }
   };
-  card.querySelector("[data-save]").onclick = ()=> run(false);
+  saveBtn.onclick = ()=> run(false);
   del.onclick = ()=>{
     if(!del.dataset.sure){ del.dataset.sure = "1"; hint.textContent = "한 번 더 누르면 삭제됩니다."; return; }
     run(true);
@@ -2346,30 +2490,64 @@ function openTitleEdit(btn){
     '<div class="mrow"><button class="btn accent" type="button" data-save>저장</button><button class="btn ghost" type="button" data-cancel>취소</button>'+
     '<span class="mhint">날짜는 날짜 옮기기를 쓰세요.</span></div></div>';
   const box = slot.querySelector(".memobox"), ta = box.querySelector("textarea"), hint = box.querySelector(".mhint");
+  const saveBtn = box.querySelector("[data-save]");
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   box.querySelector("[data-cancel]").onclick = ()=> { slot.innerHTML = ""; };
-  box.querySelector("[data-save]").onclick = async ()=>{
+  saveBtn.onclick = async ()=>{
+    if(box.dataset.saving === "1") return;
     const title = ta.value.replace(/\s+/g," ").trim();
     if(!title){ hint.textContent = "제목을 적어주세요."; return; }
     if(title === it.title){ slot.innerHTML = ""; return; }
-    const row = box.closest("[data-row]");
-    row.classList.add("busy");
+    box.dataset.saving = "1";
+    saveBtn.disabled = true;
+    const row = findLiveRow(key, box.closest("[data-row]"));
+    if(row) row.classList.add("busy");
     try{
-      if(it.kind === "ev"){
-        const prefix = (it.rawSummary.match(/^\[[^\]]*\]\s*/) || [""])[0];
-        const summary = prefix + title;
-        await call(GC, "update_event", { calendarId: CAL, eventId: it.id, summary });
-        it.rawSummary = summary;
-      } else {
-        await call(GT, "update-tasks", { tasks: [{ id: it.id, content: title }] });
-      }
-      await logHist("제목 수정", title, "이전 「" + it.title + "」");
-      it.title = title;
-      row.querySelector(".title").textContent = title;
-      row.classList.remove("busy");
-      slot.innerHTML = "";
+      await queueItemWrite(key, async ()=>{
+        const liveIt = ITEMS[key] || it;
+        IN_FLIGHT_WRITES += 1;
+        try{
+          if(liveIt.kind === "ev"){
+            const prefix = (liveIt.rawSummary.match(/^\[[^\]]*\]\s*/) || [""])[0];
+            const starPrefix = liveIt.starred ? "★ " : "";
+            const summary = prefix + starPrefix + title;
+            recordLocalWrite(key, { summary });
+            await call(GC, "update_event", { calendarId: CAL, eventId: liveIt.id, summary });
+            const rawEv = EVENTS.find(e=> e.id === liveIt.id);
+            if(rawEv) rawEv.summary = summary;
+            liveIt.rawSummary = summary;
+            recordLocalWrite(key, { summary });
+          } else {
+            const content = (liveIt.starred ? "★ " : "") + title;
+            recordLocalWrite(key, { content });
+            await call(GT, "update-tasks", { tasks: [{ id: liveIt.id, content }] });
+            const rawTk = TASKS.find(t=> t.id === liveIt.id);
+            if(rawTk) rawTk.content = content;
+            liveIt.rawTitle = content;
+            recordLocalWrite(key, { content });
+          }
+        } finally {
+          IN_FLIGHT_WRITES = Math.max(0, IN_FLIGHT_WRITES - 1);
+        }
+        await logHist("제목 수정", title, "이전 「" + liveIt.title + "」");
+        liveIt.title = title;
+        const liveRow = findLiveRow(key, row);
+        if(liveRow){
+          const tEl = liveRow.querySelector(".title");
+          if(tEl) tEl.textContent = title;
+          liveRow.classList.remove("busy");
+          const liveSlot = liveRow.querySelector(".memoslot");
+          if(liveSlot) liveSlot.innerHTML = "";
+        } else {
+          slot.innerHTML = "";
+        }
+      });
     }catch(e){
-      row.classList.remove("busy"); hint.textContent = "실패";
+      delete box.dataset.saving;
+      saveBtn.disabled = false;
+      const liveRow = findLiveRow(key, row);
+      if(liveRow) liveRow.classList.remove("busy");
+      hint.textContent = "실패";
       showErr("제목을 고치지 못했습니다. " + (e.message || String(e)));
     }
   };
@@ -3669,7 +3847,7 @@ document.getElementById("cfg-restore-file").addEventListener("change", async (e)
 
 checkUpdateQuietly();
 loadAll();
-setInterval(()=>{ if(Date.now() - lastLoad > 180000) loadAll(); }, 60000);
+setInterval(()=>{ if(Date.now() - lastLoad > 180000 && !hasActiveInlineEditor()) loadAll(); }, 60000);
 </script>
 </body>
 </html>
