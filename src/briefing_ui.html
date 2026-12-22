@@ -1117,7 +1117,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.3</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.4</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -2247,6 +2247,7 @@ function openMemo(btn){
       '</div>'+
     '</div>';
   const box = slot.querySelector(".memobox");
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
   box.querySelector("textarea").focus();
   box.querySelector("[data-cancel]").onclick = ()=> { slot.innerHTML=""; };
   box.querySelector("[data-save]").onclick = ()=> saveMemo(btn.dataset.key, box, slot, btn);
@@ -2280,8 +2281,15 @@ async function saveMemo(key, box, slot, btn){
 }
 
 async function writeDesc(it, nextDesc){
-  if(it.kind === "ev") await call(GC, "update_event", { calendarId: CAL, eventId: it.id, description: nextDesc });
-  else await call(GT, "update-tasks", { tasks: [{ id: it.id, description: nextDesc }] });
+  if(it.kind === "ev"){
+    await call(GC, "update_event", { calendarId: CAL, eventId: it.id, description: nextDesc });
+    const rawEv = EVENTS.find(e=> e.id === it.id);
+    if(rawEv) rawEv.description = nextDesc;
+  } else {
+    await call(GT, "update-tasks", { tasks: [{ id: it.id, description: nextDesc }] });
+    const rawTk = TASKS.find(t=> t.id === it.id);
+    if(rawTk) rawTk.description = nextDesc;
+  }
   it.desc = nextDesc;
 }
 
