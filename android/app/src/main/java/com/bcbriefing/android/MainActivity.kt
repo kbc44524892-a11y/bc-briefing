@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(Unit) {
-                    vm.initAndLoad(context)
+                    vm.trySilentSignIn(context)
                 }
 
                 LaunchedEffect(state.consentIntent) {
@@ -43,7 +43,10 @@ class MainActivity : ComponentActivity() {
 
                 BriefingScreen(
                     state = state,
-                    onRefresh = { vm.initAndLoad(context, forceRefreshToken = !state.isSignedIn) },
+                    onRefresh = { vm.refresh(context) },
+                    onConnectGoogle = { vm.connectGoogle(context) },
+                    onEnterDemoMode = { vm.enterDemoMode() },
+                    onQuickAdd = vm::quickAdd,
                     onSearchChange = vm::updateSearchQuery,
                     onToggleEventDone = vm::toggleEventDone,
                     onToggleEventStar = vm::toggleEventStar,

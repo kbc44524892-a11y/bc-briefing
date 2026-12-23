@@ -4,8 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,6 +28,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +82,9 @@ private object BcColors {
 fun BriefingScreen(
     state: BriefingUiState,
     onRefresh: () -> Unit,
+    onConnectGoogle: () -> Unit,
+    onEnterDemoMode: () -> Unit,
+    onQuickAdd: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleEventDone: (BriefingEvent) -> Unit,
     onToggleEventStar: (BriefingEvent) -> Unit,
@@ -91,12 +98,14 @@ fun BriefingScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    var quickInput by remember { mutableStateOf("") }
     var memoTargetEvent by remember { mutableStateOf<BriefingEvent?>(null) }
     var memoTargetTask by remember { mutableStateOf<BriefingTask?>(null) }
     var recurringDeleteTarget by remember { mutableStateOf<BriefingEvent?>(null) }
 
     val todayOpenCount = state.today.count { it.state != EventCheckState.DONE }
     val totalUrgent = state.overdue.size + todayOpenCount
+    val canBrowse = state.isSignedIn || state.isDemoMode
 
     Scaffold(containerColor = BcColors.Bg) { innerPadding ->
         Column(
@@ -105,7 +114,7 @@ fun BriefingScreen(
                 .padding(innerPadding)
                 .background(BcColors.Bg)
         ) {
-            // 상단 브리핑 헤더 (화이트 바 + 지연/오늘 총합 배지 + 새로고침/업데이트)
+            // 상단 브리핑 헤더
             Surface(
                 color = BcColors.Surface,
                 shadowElevation = 1.dp,
@@ -147,14 +156,43 @@ fun BriefingScreen(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = onRefresh) {
-                                Text(
-                                    if (state.isSignedIn) "새로고침" else "Google 연결",
-                                    color = BcColors.Accent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            if (state.isDemoMode) {
+                                TextButton(onClick = onConnectGoogle) {
+                                    Text(
+                                        "Google 연결",
+                                        color = BcColors.Accent,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                TextButton(onClick = if (state.isSignedIn) onRefresh else onConnectGoogle) {
+                                    Text(
+                                        if (state.isSignedIn) "새로고침" else "Google 연결",
+                                        color = BcColors.Accent,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    if (state.isDemoMode) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = BcColors.AccentSoft,
+                            border = BorderStroke(1.dp, BcColors.AccentBorder),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "데모 모드 (샘플 데이터)",
+                                color = BcColors.Accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
 
@@ -194,7 +232,7 @@ fun BriefingScreen(
                     }
                 }
 
-                if (!state.isSignedIn) {
+                if (!canBrowse) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = BcColors.Surface),
                         border = BorderStroke(1.dp, BcColors.LineStrong),
@@ -208,14 +246,74 @@ fun BriefingScreen(
                             Text("PC BC 브리핑과 실시간 동기화", color = BcColors.Fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             Text("Google 계정을 연결하면 PC와 같은 일정 · 할 일을 확인하고 홈 위젯으로 바로 등록할 수 있습니다.", color = BcColors.Muted, fontSize = 13.sp)
                             Button(
-                                onClick = onRefresh,
-                                colors = ButtonDefaults.buttonColors(containerColor = BcColors.Accent)
+                                onClick = onConnectGoogle,
+                                colors = ButtonDefaults.buttonColors(containerColor = BcColors.Accent),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Google 계정 연결하기")
+                            }
+                            OutlinedButton(
+                                onClick = onEnterDemoMode,
+                                border = BorderStroke(1.dp, BcColors.Accent),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = BcColors.Accent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("로그인 없이 둘러보기 (데모 모드)", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                     return@Scaffold
+                }
+
+                // 자연어 빠른 등록 입력창
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = quickInput,
+                        onValueChange = { quickInput = it },
+                        placeholder = {
+                            Text("빠른 등록 (예: 내일 3시 회의, 장보기)", color = BcColors.Faint, fontSize = 13.sp)
+                        },
+                        textStyle = TextStyle(color = BcColors.Fg, fontSize = 14.sp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (quickInput.isNotBlank()) {
+                                    onQuickAdd(quickInput)
+                                    quickInput = ""
+                                }
+                            }
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = BcColors.Fg,
+                            unfocusedTextColor = BcColors.Fg,
+                            cursorColor = BcColors.Accent,
+                            focusedContainerColor = BcColors.Surface,
+                            unfocusedContainerColor = BcColors.Surface,
+                            focusedBorderColor = BcColors.Accent,
+                            unfocusedBorderColor = BcColors.Line
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (quickInput.isNotBlank()) {
+                                onQuickAdd(quickInput)
+                                quickInput = ""
+                            }
+                        },
+                        enabled = quickInput.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BcColors.Accent)
+                    ) {
+                        Text("등록", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
                 // 통합 검색창 (PC #main-q 스타일)
@@ -603,6 +701,8 @@ private fun BriefingTaskRow(
     onDelete: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val split = remember(task.description) { BriefingCompatCodec.splitDescription(task.description) }
+    val memos = remember(split) { split.blocks.filter { it.kind == DescBlockKind.MEMO || it.kind == DescBlockKind.MOVE } }
     val memoCnt = remember(task.description) { BriefingCompatCodec.memoCount(task.description) }
 
     Card(
@@ -639,6 +739,24 @@ private fun BriefingTaskRow(
                     Text(task.title, color = BcColors.Fg, fontSize = 14.sp)
                     if (memoCnt > 0) {
                         Text("메모 $memoCnt", color = BcColors.Faint, fontSize = 11.5.sp)
+                    }
+                }
+            }
+            if (expanded || memos.isNotEmpty()) {
+                memos.forEach { m ->
+                    Surface(
+                        color = BcColors.Bg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 42.dp, top = 4.dp, end = 4.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(m.head, color = BcColors.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            if (m.body.isNotEmpty()) {
+                                Text(m.body, color = BcColors.Fg, fontSize = 12.5.sp)
+                            }
+                        }
                     }
                 }
             }
