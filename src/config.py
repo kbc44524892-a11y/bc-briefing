@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.2"
 APP_AUTHOR = "김병철"
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 

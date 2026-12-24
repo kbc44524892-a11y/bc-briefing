@@ -296,6 +296,14 @@ class DesktopBridge(QObject):
     def captureClipboard(self) -> None:
         self._win.send_clipboard_to_ui()
 
+    @Slot(str)
+    def copyText(self, text: str) -> None:
+        self._win.copy_text(text)
+
+    @Slot(str, str)
+    def notify(self, title: str, message: str) -> None:
+        self._win.notify(title, message)
+
     @Slot()
     def openSmartFileDialog(self) -> None:
         self._win.open_smart_file_dialog()
@@ -346,6 +354,7 @@ class BriefingWidgetWindow(QWidget):
         self._custom_width: int | None = max(420, int(cw)) if cw is not None else None
         self._custom_height: int | None = max(320, int(ch)) if ch is not None else None
         self._in_mode_switch = False
+        self.tray: QSystemTrayIcon | None = None
 
         self._last_clip_text = ""
         self._last_clip_ts = 0.0
@@ -396,6 +405,20 @@ class BriefingWidgetWindow(QWidget):
         cb = QApplication.clipboard()
         if cb is not None:
             cb.dataChanged.connect(self._on_clipboard_changed)
+
+    def copy_text(self, text: str) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
+
+    def notify(self, title: str, message: str) -> None:
+        if self.tray is not None:
+            self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 8000)
+
+    def show_ai_view(self) -> None:
+        self.show()
+        self.raise_()
+        self.web.page().runJavaScript("if (window.showAiView) window.showAiView();")
 
     def save_backup_dialog(self) -> None:
         """윈도우 저장 창으로 JSON 백업 + 읽기용 요약 TXT를 함께 저장하고 폴더 열기."""
@@ -861,7 +884,9 @@ def main() -> None:
     menu.addAction(act_quit)
     tray.setContextMenu(menu)
     tray.activated.connect(lambda r: (win.show(), win.raise_()) if r == QSystemTrayIcon.ActivationReason.Trigger else None)
+    tray.messageClicked.connect(win.show_ai_view)
     tray.show()
+    win.tray = tray
 
     code = app.exec()
     if win._save_pos_timer.isActive():

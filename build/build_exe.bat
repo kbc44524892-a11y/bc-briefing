@@ -17,6 +17,9 @@ if errorlevel 1 (
     exit /b 1
 )
 
+"%VENV_PY%" -m pip install --quiet comtypes
+"%VENV_PY%" -c "import comtypes.client as c; c.GetModule('UIAutomationCore.dll')"
+
 echo [2/5] Generating BC Briefing icon...
 "%VENV_PY%" -c "from PIL import Image, ImageDraw; img=Image.new('RGBA',(256,256),(0,0,0,0)); d=ImageDraw.Draw(img); d.rounded_rectangle((16,16,240,240),radius=52,fill=(31,90,138,255)); d.text((54,78),'BC',fill=(255,255,255,255)); img.save('build/bc_icon.ico',format='ICO',sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
 
@@ -37,6 +40,7 @@ echo [3/5] Building Windows executable with PyInstaller...
     --name "BC_Briefing" ^
     --icon "build/bc_icon.ico" ^
     --add-data "src/briefing_ui.html;src" ^
+    --hidden-import comtypes.gen.UIAutomationClient ^
     %CRED_ARG% ^
     src/main.py
 if errorlevel 1 (

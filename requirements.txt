@@ -5,3 +5,4 @@ certifi
 google-auth>=2.28.0
 google-auth-oauthlib>=1.2.0
 pypdf>=4.0.0
+comtypes>=1.4; sys_platform == "win32"

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from src import ai_work
 from src.net import AppError
 from src.config import (
     APP_AUTHOR,
@@ -216,6 +217,9 @@ class BriefingHandler(BaseHTTPRequestHandler):
     def _handle_post(self) -> None:
         path = urlparse(self.path).path
         body = self._read_json()
+        if path.startswith("/api/ai/"):
+            self._send_json(ai_work.handle(path[len("/api/ai/"):], body))
+            return
         cfg = load_config()
         cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
         tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
