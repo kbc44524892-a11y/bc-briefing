@@ -592,6 +592,35 @@ body.ai-view #app, body.ai-view #hist-sec, body.ai-view #expand-toggle { display
 .ai-who.antigravity { background: var(--amber-soft); color: var(--amber); }
 .ai-who.gemini { background: var(--ok-soft); color: var(--ok); }
 #sec-ai-check { border-color: var(--warn); background: var(--warn-soft); }
+#ai-area section h2 { font-size: 14.5px; }
+.ai-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 9px; }
+.ai-tile {
+  display: grid; gap: 1px; padding: 9px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  color: var(--fg); font: inherit; font-size: 12px; text-align: center; cursor: pointer;
+}
+.ai-tile b { font-size: 21px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.ai-tile.hot { background: var(--warn); border-color: var(--warn); color: #fff; }
+.ai-lead { font-size: 12px; color: var(--muted); margin: -2px 0 3px; }
+.ai-card { padding: 11px 2px; border-bottom: 1px solid var(--line); }
+.ai-card:last-child { border-bottom: none; padding-bottom: 3px; }
+.ai-card .title { font-weight: 700; font-size: 13.5px; margin-top: 4px; overflow-wrap: anywhere; }
+.ai-say {
+  margin-top: 6px; padding: 8px 11px; border-radius: 4px 11px 11px 11px; background: var(--surface); border: 1px solid var(--line-strong);
+  font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.ai-say b { display: block; font-size: 11.5px; color: var(--warn); }
+.ai-say.done b { color: var(--ok); }
+.ai-card .ai-now { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.ai-card.run { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: center; padding: 8px 2px; }
+.ai-card.run .ai-who { justify-self: start; }
+.ai-card.run .title, .ai-card.run .ai-now { grid-column: 1; margin-top: 2px; }
+.ai-card.run .ai-btns { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; justify-content: flex-end; max-width: 260px; }
+.ai-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.ai-btns .btn { padding: 6px 13px; }
+.ai-btns details { font-size: 11.5px; color: var(--muted); }
+.ai-btns summary { cursor: pointer; padding: 5px 4px; }
+.ai-btns details[open] { flex-basis: 100%; }
+.ai-btns details .lnk { margin-right: 12px; }
 .ai-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
 .ai-links { display: flex; gap: 10px; margin-top: 2px; font-size: 11px; }
 .ai-paste.show {
@@ -1145,7 +1174,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
     <button class="tbtn" id="briefing-toggle" type="button" title="브리핑 열기/닫기">
       브리핑 <span class="badge" id="top-badge">0</span>
     </button>
-    <button class="tbtn" id="ai-toggle" type="button" title="오늘 할 일을 AI에 나눠 보내고 진행 상태 보기">
+    <button class="tbtn" id="ai-toggle" type="button" title="오늘 할 일을 AI에게 맡기고, 답이 왔는지 보기">
       AI 업무관리 <span class="badge warn" id="ai-badge">0</span>
     </button>
     <div class="smart-wrap">
@@ -1227,10 +1256,10 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
         </div>
         <div class="ai-cfg" id="ai-cfg">
           <strong style="font-size:13px;">AI 연결</strong>
-          <button class="lnk" type="button" id="ai-how" style="margin-left:8px;font-size:11.5px;">등록 방법 보기</button>
+          <button class="lnk" type="button" id="ai-how" style="margin-left:8px;font-size:11.5px;">쓰는 방법 보기</button>
           <label class="ck"><input type="checkbox" id="ai-enabled"><span>AI 업무관리 사용<div class="hint">켜면 막대의 ✨ 자리에 [AI 업무관리]가 나옵니다. 글·파일을 끌어다 놓는 정리는 그대로 됩니다.</div></span></label>
           <div id="ai-cfg-body" hidden>
-            <label class="ck"><input type="checkbox" id="ai-report"><span>끝나면 알려 달라는 문구를 함께 복사<div class="hint">클로드 프로젝트와 안티그래비티에 보낼 때 붙습니다. 무엇을 확인하면 되는지 한 줄이 함께 나옵니다. 지우거나 내용을 고쳐 보내도 클로드 목록의 숫자를 읽어 알려 줍니다.</div></span></label>
+            <label class="ck"><input type="checkbox" id="ai-report"><span>AI가 물어본 내용도 보여 주기<div class="hint">맡길 때 "물어볼 것을 한 줄로 적어 줘"라는 부탁이 맨 아래에 붙습니다. 그 부탁을 지우고 보내면 답이 온 것만 알려 주고, 물어본 내용은 나오지 않습니다.</div></span></label>
             <div id="ai-targets" style="margin-top:10px;"></div>
             <div class="ai-form">
               <div class="ai-kinds" id="ai-kinds" role="group" aria-label="종류">
@@ -1241,9 +1270,9 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
               </div>
               <input type="text" id="ai-new-addr" hidden placeholder="https://claude.ai/code/project/... 주소 전체를 붙여 넣기" autocomplete="off" spellcheck="false">
               <select class="ai-sel" id="ai-new-ref" aria-label="프로젝트 고르기"></select>
-              <input type="text" id="ai-new-name" placeholder="이름 (비워 두면 자동)" autocomplete="off">
-              <input type="text" id="ai-new-words" placeholder="추천할 낱말 (예: 회의, 예산)" autocomplete="off">
-              <div><button class="btn accent" type="button" id="ai-add">프로젝트 추가</button></div>
+              <input type="text" id="ai-new-name" placeholder="부를 이름 (안 써도 됩니다)" autocomplete="off">
+              <input type="text" id="ai-new-words" placeholder="이 낱말이 있으면 여기로 추천 (예: 회의, 예산)" autocomplete="off">
+              <div><button class="btn accent" type="button" id="ai-add">이 AI 추가하기</button></div>
             </div>
           </div>
         </div>
@@ -1343,29 +1372,31 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
         </div>
 
         <div class="help-pane" data-hpane="ai">
-          <div class="help-card" style="margin-top:0;">오늘 할 일을 클로드 · 안티그래비티 · 제미나이로 나눠 보내고, 어디까지 됐는지 한곳에서 봅니다. 일은 평소처럼 각 앱에서 합니다. 쓰는 앱이 이 PC에 설치되어 있고 로그인되어 있어야 합니다.</div>
-          <h3>처음 한 번 — 보낼 곳 등록 (⚙ 설정 → AI 연결)</h3>
+          <div class="help-card" style="margin-top:0;"><b>할 일을 AI에게 맡기고, AI가 부르면 가서 대답하는 곳입니다.</b><br>대답은 클로드, 안티그래비티, 제미나이 화면에서 평소처럼 합니다. 쓰는 앱이 이 PC에 깔려 있고 로그인되어 있어야 합니다.</div>
+          <h3>매일 이렇게 합니다</h3>
           <ul>
-            <li><b>클로드 프로젝트</b> — 클로드 앱을 켜고 왼쪽 목록이 보이게 두면 프로젝트 이름이 나옵니다. 고르고 [프로젝트 추가]를 누릅니다.</li>
+            <li><b>1. 맡기기</b> — 할 일 옆에서 AI를 고르고 <b>[맡기기]</b>를 누릅니다. 그 앱이 열리면 글 쓰는 칸을 누르고 <b>Ctrl+V</b>, <b>Enter</b>를 누릅니다. 보내기 전에 내용을 길게 고쳐도 됩니다.</li>
+            <li><b>2. 기다리기</b> — 다른 일을 하고 있으면 됩니다. AI가 물어보거나 일을 마치면 알림이 뜨고 <b>[🔔 지금 봐 주세요]</b>에 올라옵니다.</li>
+            <li><b>3. 대답하기</b> — <b>[보러 가기]</b>를 누르면 그 앱이 열립니다. 거기서 대답합니다. 보기만 하고 나와도 <b>[👀 봤는데 아직 안 끝난 일]</b>에 남아 있습니다.</li>
+            <li><b>4. 끝내기</b> — 다 됐으면 <b>[이 일 끝!]</b>을 누릅니다. 일정·할 일에도 완료로 표시됩니다.</li>
+          </ul>
+          <h3>처음 한 번 — 맡길 AI 정하기 (⚙ 설정 → AI 연결)</h3>
+          <ul>
+            <li><b>클로드 프로젝트</b> — 클로드 앱을 켜고 왼쪽 목록이 보이게 두면 이름이 나옵니다. 고르고 [이 AI 추가하기]를 누릅니다.</li>
             <li><b>목록에 없으면</b> — [주소로 등록]을 고르고, 인터넷 창의 <b>claude.ai/code</b>에서 프로젝트를 연 뒤 맨 위 주소를 <b>통째로</b> 복사해 붙여 넣습니다.</li>
-            <li><b>클로드 코드 대화</b> — 클로드 앱에서 그 대화를 열어 둔 상태로 목록에서 고릅니다.</li>
-            <li><b>안티그래비티</b> — 이 PC에 있는 프로젝트가 목록에 나옵니다. 고르기만 하면 됩니다.</li>
-            <li><b>제미나이</b> — 추가만 누르면 됩니다. 제미나이 PC 앱이 있으면 앱이, 없으면 인터넷 창이 열립니다.</li>
-            <li><b>추천할 낱말</b> — 할 일 제목에 그 낱말이 있으면 보낼 곳을 미리 골라 둡니다.</li>
+            <li><b>클로드 코드 대화</b> — 클로드 앱에서 그 대화를 열어 두면 목록에 나옵니다.</li>
+            <li><b>안티그래비티</b> — 이 PC에 있는 프로젝트가 목록에 나옵니다.</li>
+            <li><b>제미나이</b> — 추가만 누르면 됩니다. PC 앱이 있으면 앱이, 없으면 인터넷 창이 열립니다.</li>
           </ul>
-          <h3>매일 쓰는 순서</h3>
+          <h3>알림이 안 올 때</h3>
           <ul>
-            <li>[AI 업무관리]를 누르고 할 일 옆에서 보낼 곳을 확인한 뒤 <b>[보내기]</b>를 누릅니다.</li>
-            <li>앱이 열리면 입력칸을 누르고 <b>Ctrl+V</b>, 내용을 보고 <b>Enter</b>를 누릅니다. 자동으로 시작되지 않습니다.</li>
-            <li>AI가 멈추면 <b>[확인 필요]</b>로 올라오고 알림이 뜹니다. <b>[열기]</b>로 그 앱에 바로 갑니다.</li>
+            <li><b>클로드 프로젝트</b> — 클로드 앱이 켜져 있고 <b>왼쪽 목록이 펼쳐져</b> 있어야 합니다.</li>
+            <li><b>제미나이</b> — <b>PC 앱</b>에서 물어보고 다른 창을 보고 있을 때만 알림이 옵니다. 여러 개를 맡겼으면 마지막에 맡긴 일의 답으로 표시합니다. 물어본 내용은 나오지 않습니다.</li>
+            <li><b>물어본 내용이 안 보이면</b> — 맡길 때 맨 아래 부탁 글을 지웠거나 AI가 적지 않은 것입니다. [보러 가기]로 열어 보면 됩니다.</li>
+            <li><b>같은 일로 여러 번 알림</b> — AI가 새로 물어볼 때마다 한 번씩 옵니다. 한 시간 넘게 그대로 두면 한 번만 더 알려 줍니다.</li>
+            <li><b>여기서 맡기지 않은 일</b> — 등록한 클로드 프로젝트와 제미나이에 답이 오면 함께 올라옵니다. [다 봤어요]를 누르거나 AI가 다시 일을 시작하면 사라집니다.</li>
           </ul>
-          <h3>상태가 바뀌는 방식</h3>
-          <ul>
-            <li><b>클로드 코드 대화 · 안티그래비티</b> — 이 PC의 상태를 읽어 자동으로 바뀝니다.</li>
-            <li><b>클로드 프로젝트</b> — 클로드 앱 왼쪽 목록에 뜨는 숫자를 읽습니다. 여기서 보내지 않은 일도 등록한 프로젝트에 새 답이 오면 알려 줍니다. 클로드 앱이 켜져 있고 왼쪽 목록이 펼쳐져 있어야 합니다.</li>
-            <li><b>제미나이</b> — PC 앱이 답변 알림을 보내면 알려 줍니다. 제미나이 창을 보고 있거나 인터넷 창으로 쓰면 알림이 오지 않습니다. 어느 대화의 답인지는 알 수 없어, 여러 건을 보냈으면 마지막에 보낸 일로 봅니다. [열기]나 [확인함]을 누르면 표시가 사라집니다.</li>
-          </ul>
-          <div class="help-card">등록한 이름과 주소, 보낸 기록은 이 PC에만 저장됩니다. 앱이 업데이트되면 열기나 상태 표시가 멈출 수 있습니다.</div>
+          <div class="help-card">맡긴 기록은 이 PC에만 저장됩니다. 각 앱이 업데이트되면 열기나 알림이 잠시 안 될 수 있습니다.</div>
         </div>
 
         <div class="help-pane" data-hpane="agent">
@@ -4271,16 +4302,31 @@ document.getElementById("cfg-restore-file").addEventListener("change", async (e)
 
 /* ---------- AI 업무관리 ---------- */
 const KIND_LABEL = { claude_project: "클로드", claude_session: "클로드 코드", antigravity: "안티그래비티", gemini: "제미나이" };
-const AI_HINT = { sent: "보냄 · 붙여 넣고 Enter를 누르면 시작됩니다", working: "진행 중", read: "답을 확인함 · 끝났으면 [업무 완료]를 누르세요" };
 function aiName(kind, name){
   if(kind === "gemini" && (!name || name === "웹 제미나이")) return "제미나이";
   const app = KIND_LABEL[kind] || "", n = String(name || "");
   return !app || n.startsWith(app) ? n : app + " - " + n;
 }
 function aiWho(kind, name){ return '<span class="ai-who ' + esc(kind) + '">' + esc(aiName(kind, name)) + '</span>'; }
+/* AI가 남긴 한 줄을 말풍선으로. "질문:"·"완료:"로 시작하지 않으면 새 글로 본다 */
+function aiSay(note, kind, seen){
+  const t = String(note || "").trim(), m = t.match(/^(질문|완료)\s*[:：]\s*(.+)$/);
+  if(m) return '<div class="ai-say' + (m[1] === "완료" ? ' done' : '') + '"><b>' + (m[1] === "완료" ? '다 했대요' : seen ? '이걸 물어봤어요. 대답하셨나요?' : '이걸 물어봐요') + '</b>' + esc(m[2]) + '</div>';
+  const mark = /\d+\s*개|\bready\b|\bunread\b|답변 도착$/.test(t);
+  if(t && !mark) return '<div class="ai-say"><b>' + (seen ? '이렇게 말했어요' : '이렇게 말해요') + '</b>' + esc(t) + '</div>';
+  const at = t.match(/^(\d{1,2}:\d{2}) 답변 도착$/);
+  return '<div class="ai-now">' + (seen ? '답을 한 번 열어 봤어요.' :
+    at ? at[1] + '에 답이 왔어요. 열어서 읽어 보세요.' :
+    /입력|승인|input|approv/i.test(t) ? '대답을 기다리고 있어요. 열어서 알려 주세요.' : '새 글이 왔어요. 열어서 읽어 보세요.') + '</div>';
+}
+function aiAlertHead(a){
+  const n = String(a.note || a.title || "");
+  return /^질문/.test(n) ? "물어볼 게 있대요" : /^완료/.test(n) ? "다 했대요" : "답이 왔어요";
+}
 function aiAttnRow(a){
-  return '<div class="ai-row check"><div class="body"><div class="title">새 답이 왔습니다</div><div class="ai-sub">' + aiWho(a.kind, a.name) + '<b>' + esc(a.text) + '</b></div></div>' +
-    '<div class="ai-acts">' + (a.kind === "gemini" ? '<button class="btn" type="button" data-act="ai-ackg">확인함</button>' : '') + '<button class="btn accent" type="button" data-act="ai-opent" data-id="' + esc(a.target) + '">열기</button></div></div>';
+  return '<div class="ai-card check">' + aiWho(a.kind, a.name) + aiSay(a.text, a.kind, a.seen) +
+    '<div class="ai-btns"><button class="btn accent" type="button" data-act="ai-opent" data-id="' + esc(a.target) + '">' + (a.seen ? '다시 보러 가기' : '보러 가기') + '</button>' +
+    '<button class="btn ghost" type="button" data-act="ai-ack" data-id="' + esc(a.target) + '">다 봤어요</button></div></div>';
 }
 let AI_PICK = {}, AI_SUG = {}, AI_PROMPT = "", _aiTimer = null, _aiLast = "";
 
@@ -4293,13 +4339,20 @@ function applyAi(res){
   AI = { attention: res.attention || [], enabled: res.enabled, ask_report: res.ask_report, targets: res.targets, jobs: res.jobs, learned: res.learned };
   document.body.classList.toggle("ai-on", AI.enabled);
   if(!AI.enabled && AI_VIEW){ AI_VIEW = false; setMode(MODE); }
-  const waiting = AI.jobs.filter(j => j.state === "check").length + AI.attention.length;
+  const waiting = AI.jobs.filter(j => j.state === "check" || j.state === "read").length + AI.attention.length;
   const b = document.getElementById("ai-badge");
   b.textContent = String(waiting);
   b.classList.toggle("show", waiting > 0);
   for(const a of (res.alerts || [])){
-    if(bridge && bridge.notify && a.kind !== "gemini") bridge.notify("확인 필요 · " + aiName(a.kind, a.target), a.title + (a.note ? "\n" + a.note : ""));
-    else showToast("확인 필요 · " + a.title);
+    if(a.kind === "remind"){
+      if(bridge && bridge.notify) bridge.notify(a.title, "BC 브리핑의 [AI 업무관리]에서 확인해 주세요.");
+      else showToast(a.title);
+      continue;
+    }
+    const head = aiName(a.kind, a.target) + ": " + aiAlertHead(a);
+    const own = a.note ? a.title + (/^(질문|완료)/.test(a.note) ? "\n" + a.note : "") : "";
+    if(bridge && bridge.notify && a.kind !== "gemini") bridge.notify(head, own || "BC 브리핑의 [AI 업무관리]에서 [보러 가기]를 누르세요.");
+    else showToast(head);
   }
   const now = JSON.stringify(AI);
   if(now !== _aiLast){ _aiLast = now; scheduleAiRender(); renderAiCfg(); }
@@ -4318,33 +4371,44 @@ function aiItems(){
 }
 function aiSelect(it){
   const cur = it.key in AI_PICK ? AI_PICK[it.key] : (AI_SUG[it.key] || "");
-  return '<select class="ai-sel' + (cur ? '' : ' none') + '" data-aikey="' + esc(it.key) + '" aria-label="보낼 곳">' +
-    '<option value="">어디로?</option>' +
+  return '<select class="ai-sel' + (cur ? '' : ' none') + '" data-aikey="' + esc(it.key) + '" aria-label="누구에게 맡길까요">' +
+    '<option value="">누구에게 맡길까요?</option>' +
     AI.targets.map(t => '<option value="' + esc(t.id) + '"' + (t.id === cur ? ' selected' : '') + '>' + esc(aiName(t.kind, t.name)) + '</option>').join("") +
-    '<option value="self"' + (cur === "self" ? ' selected' : '') + '>직접 하기</option></select>';
+    '<option value="self"' + (cur === "self" ? ' selected' : '') + '>내가 할게요</option></select>';
 }
 function aiAssignRow(it){
   const cur = it.key in AI_PICK ? AI_PICK[it.key] : (AI_SUG[it.key] || "");
   return '<div class="ai-row"><div class="body"><div class="title">' + esc(it.title) + '</div><div class="ai-sub">' + esc(it.sub) + '</div></div>' +
     '<div class="ai-acts">' + aiSelect(it) + '<button class="btn accent" type="button" data-act="ai-send" data-aikey="' + esc(it.key) + '"' +
-    (cur && cur !== "self" ? '' : ' disabled') + '>보내기</button></div></div>';
+    (cur && cur !== "self" ? '' : ' disabled') + '>맡기기</button></div></div>';
 }
 function aiJobRow(j){
-  const sub = j.state === "check" ? '<b>' + esc(j.note || "멈췄습니다. 답이나 결과를 확인해 주세요") + '</b>' : esc(AI_HINT[j.state] || "");
-  const next = j.state === "check" ? ["working", "진행 중으로"] : ["check", "확인 필요로"];
-  return '<div class="ai-row ' + esc(j.state) + '"><div class="body"><div class="title">' + esc(j.title) + '</div>' +
-    '<div class="ai-sub">' + aiWho(j.kind, j.target_name) + sub + '</div><div class="ai-links">' +
-    '<button class="lnk" type="button" data-act="ai-state" data-state="' + next[0] + '" data-id="' + esc(j.id) + '">' + next[1] + '</button>' +
-    '<button class="lnk" type="button" data-act="ai-remove" data-id="' + esc(j.id) + '">보내기 취소</button></div></div>' +
-    '<div class="ai-acts"><button class="btn' + (j.state === "check" ? ' accent' : ' ghost') + '" type="button" data-act="ai-open" data-id="' + esc(j.id) + '">열기</button>' +
-    '<button class="btn ghost" type="button" data-act="ai-done" data-id="' + esc(j.id) + '" title="일정·할 일에도 완료로 표시합니다">업무 완료</button></div></div>';
+  const app = KIND_LABEL[j.kind] || "앱", id = '" data-id="' + esc(j.id) + '">';
+  const b = (act, text, cls) => '<button class="' + cls + '" type="button" data-act="' + act + id + text + '</button>';
+  const st = (state, text) => '<button class="lnk" type="button" data-act="ai-state" data-state="' + state + id + text + '</button>';
+  if(j.state === "sent" || j.state === "working")
+    return '<div class="ai-card run">' + aiWho(j.kind, j.target_name) + '<div class="title">' + esc(j.title) + '</div>' +
+      '<div class="ai-now">' + (j.state === "working" ? '열심히 하고 있어요.' : '맡겼어요. ' + esc(app) + '에 아직 안 붙여 넣었으면 [글 복사]를 누르세요.') + '</div>' +
+      '<div class="ai-btns">' + (j.state === "sent" && j.prompt ? b("ai-copy", "글 복사", "btn ghost") : "") + b("ai-open", "열어 보기", "btn ghost") +
+      '<details><summary>더 보기</summary>' + b("ai-done", "이 일 끝!", "lnk") + st("check", "답이 왔어요 (볼 것으로)") + b("ai-remove", "맡긴 것 취소", "lnk") + '</details></div></div>';
+  const say = aiSay(j.note, j.kind, j.state === "read"), go = j.state === "check" ? "보러 가기" : /^질문/.test(j.note || "") ? "대답하러 가기" : "다시 보러 가기";
+  return '<div class="ai-card ' + esc(j.state) + '">' + aiWho(j.kind, j.target_name) + '<div class="title">' + esc(j.title) + '</div>' + say +
+    '<div class="ai-btns">' + b("ai-open", go, "btn accent") +
+    b("ai-done", "이 일 끝!", "btn ghost") +
+    '<details><summary>더 보기</summary>' +
+    st("working", "대답했어요 (하는 중으로)") +
+    b("ai-remove", "맡긴 것 취소", "lnk") + '</details></div></div>';
 }
+function aiTile(id, n, text, hot){
+  return '<button class="ai-tile' + (hot && n ? ' hot' : '') + '" type="button" data-act="ai-jump" data-id="' + id + '"><b>' + n + '</b>' + text + '</button>';
+}
+function aiLead(html, text){ return html.replace('<div class="secbody"', '<div class="ai-lead">' + text + '</div><div class="secbody"'); }
 async function renderAi(){
   if(!AI_VIEW || !AI.enabled) return;
   const area = document.getElementById("ai-area");
   if(area.contains(document.activeElement) && document.activeElement.tagName === "SELECT"){ clearTimeout(_aiTimer); _aiTimer = setTimeout(renderAi, 1500); return; }
   if(!AI.targets.length){
-    area.innerHTML = '<section><h2>보낼 곳을 먼저 등록해 주세요</h2><div class="empty">클로드 프로젝트, 안티그래비티, 제미나이를 한 번만 등록하면 됩니다.</div><button class="btn accent" type="button" data-act="ai-setup">보낼 곳 등록</button></section>';
+    area.innerHTML = '<section><h2>먼저, 일을 맡길 AI를 정해 주세요</h2><div class="empty">클로드, 안티그래비티, 제미나이 중에서 쓰는 것을 한 번만 골라 두면 됩니다.</div><button class="btn accent" type="button" data-act="ai-setup">AI 고르러 가기</button></section>';
     return;
   }
   const items = aiItems(), all = items.dated.concat(items.todo);
@@ -4353,14 +4417,17 @@ async function renderAi(){
   }catch(_){}
   const isSelf = i => (i.key in AI_PICK ? AI_PICK[i.key] : AI_SUG[i.key]) === "self";
   const pick = s => AI.jobs.filter(j => j.state === s).map(aiJobRow);
-  const check = pick("check").concat(AI.attention.map(aiAttnRow)), run = pick("working").concat(pick("sent"), pick("read"));
-  let html = "";
-  if(check.length) html += sec("ai-check", "확인 필요", check, false, true);
-  if(run.length) html += sec("ai-run", "진행 중", run, false, true);
-  html += sec("ai-today", "오늘 배분", items.dated.filter(i => !isSelf(i)).map(aiAssignRow), false, true);
-  html += sec("ai-todo", "날짜 없는 할 일", items.todo.filter(i => !isSelf(i)).map(aiAssignRow), true, true);
-  const selfs = all.filter(isSelf);
-  if(selfs.length) html += sec("ai-self", "직접 하는 일", selfs.map(aiAssignRow), true, false);
+  const check = pick("check").concat(AI.attention.filter(a => !a.seen).map(aiAttnRow)), seen = pick("read").concat(AI.attention.filter(a => a.seen).map(aiAttnRow)), run = pick("working").concat(pick("sent"));
+  const today = items.dated.filter(i => !isSelf(i)), todo = items.todo.filter(i => !isSelf(i)), selfs = all.filter(isSelf);
+  let html = '<div class="ai-tiles">' + aiTile(check.length || !seen.length ? "check" : "seen", check.length + seen.length, "내가 볼 것", true) +
+    aiTile("run", run.length, "AI가 하는 중") + aiTile("today", today.length, "오늘 맡길 일") + '</div>';
+  if(check.length) html += aiLead(sec("ai-check", "🔔 지금 봐 주세요", check, false, true), "[보러 가기]를 누르면 그 AI가 열려요. 거기서 대답하면 돼요.");
+  if(seen.length) html += aiLead(sec("ai-seen", "👀 봤는데 아직 안 끝난 일", seen, false, true), "대답을 안 했으면 대답해 주세요. 다 됐으면 [이 일 끝!]이나 [다 봤어요]를 눌러요.");
+  if(run.length) html += aiLead(sec("ai-run", "⏳ AI가 하는 중", run, false, true), "기다리면 돼요.");
+  if(!today.length) html += '<section id="sec-ai-today"><h2>📋 오늘 할 일</h2><div class="ai-lead" style="margin:2px 0 0;">오늘 맡길 일이 없어요. 새 일은 맨 위 칸에 적어 넣으면 여기에 나와요.</div></section>';
+  else html += aiLead(sec("ai-today", "📋 오늘 할 일, 누구에게 맡길까요?", today.map(aiAssignRow), false, true), "맡길 AI를 고르고 [맡기기]를 눌러요. 직접 할 일은 [내가 할게요]를 고르세요.");
+  html += sec("ai-todo", "📌 날짜 없는 할 일", todo.map(aiAssignRow), true, false);
+  if(selfs.length) html += sec("ai-self", "✋ 내가 직접 할 일", selfs.map(aiAssignRow), true, false);
   area.innerHTML = html;
 }
 window.showAiView = function(){
@@ -4393,6 +4460,12 @@ async function doAi(act, el){
   el.disabled = true;
   try{
     if(act === "ai-setup"){ openAiCfg(); return; }
+    if(act === "ai-jump"){
+      const to = document.getElementById("sec-ai-" + el.dataset.id);
+      if(to) to.scrollIntoView({ block: "start", behavior: "smooth" });
+      else showToast(el.dataset.id === "run" ? "지금 AI가 하는 일이 없어요." : "지금 볼 것이 없어요.");
+      return;
+    }
     if(act === "ai-send"){
       const items = aiItems(), it = items.dated.concat(items.todo).find(i => i.key === el.dataset.aikey);
       const target = it && (it.key in AI_PICK ? AI_PICK[it.key] : AI_SUG[it.key]);
@@ -4402,12 +4475,13 @@ async function doAi(act, el){
       AI_PROMPT = res.prompt;
       await aiCopy(res.prompt);
       const name = "<b>" + esc(aiName(res.target.kind, res.target.name)) + "</b>";
-      aiPaste(name + " 여는 중입니다. 입력칸을 누르고 <kbd>Ctrl+V</kbd> 하세요. 내용을 보고 Enter를 누르면 시작됩니다.", false, true);
+      aiPaste(name + " 화면이 열려요. 거기서 이렇게 하세요.<br><b>1</b> 글 쓰는 칸 누르기 → <b>2</b> <kbd>Ctrl+V</kbd> → <b>3</b> <kbd>Enter</kbd>", false, true);
       const v = await ai("verify", { target: res.target.id });
-      if(v.result === "other") aiPaste("등록한 " + name + " 대신 <b>" + esc(v.opened) + "</b>이(가) 열렸습니다. 붙여 넣기 전에 확인해 주세요.", true, true);
+      if(v.result === "other") aiPaste("등록한 " + name + " 대신 <b>" + esc(v.opened) + "</b> 화면이 열렸어요. 붙여 넣지 말고 먼저 확인해 주세요.", true, true);
     }
+    else if(act === "ai-copy"){ await aiCopy(job.prompt); showToast("복사했어요. " + (KIND_LABEL[job.kind] || "앱") + "에서 Ctrl+V 하세요."); }
     else if(act === "ai-open") await ai("open", { id: job.id });
-    else if(act === "ai-ackg") await ai("ack-gemini");
+    else if(act === "ai-ack") await ai("ack-target", { id: el.dataset.id });
     else if(act === "ai-opent") await ai("open-target", { id: el.dataset.id });
     else if(act === "ai-state") await ai("state", { id: job.id, state: el.dataset.state });
     else if(act === "ai-remove") await ai("remove", { id: job.id });
@@ -4418,7 +4492,7 @@ async function doAi(act, el){
         const raw = it.kind === "ev" ? EVENTS.find(e => e.id === it.id) : TASKS.find(t => t.id === it.id);
         const ok = raw && (it.kind === "ev" ? /^\[[xX]\]/.test(raw.summary || "") : raw.checked);
         if(!ok) return; // 구글에 반영되지 않았으면 목록에 남겨 둔다
-      } else showToast("목록에서 정리했습니다. 일정의 완료 표시는 브리핑에서 확인해 주세요.");
+      } else showToast("목록에서 뺐어요. 일정에 완료 표시가 됐는지는 브리핑에서 봐 주세요.");
       await ai("remove", { id: job.id });
     }
     else if(act === "ai-tdel"){ await ai("target-remove", { id: el.dataset.id }); showToast("등록을 지웠습니다."); }
@@ -4448,7 +4522,7 @@ function renderAiCfg(){
   document.getElementById("ai-targets").innerHTML = AI.targets.length ? AI.targets.map(t =>
     '<div class="ai-tgt" data-id="' + esc(t.id) + '"><span class="tag">' + esc(KIND_LABEL[t.kind]) + '</span>' +
     '<input type="text" data-f="name" value="' + esc(t.name) + '" aria-label="이름">' +
-    '<input type="text" data-f="keywords" value="' + esc(t.keywords.join(", ")) + '" placeholder="추천할 낱말" aria-label="추천할 낱말">' +
+    '<input type="text" data-f="keywords" value="' + esc(t.keywords.join(", ")) + '" placeholder="추천 낱말" aria-label="추천 낱말">' +
     '<button class="lnk" type="button" data-act="ai-tdel" data-id="' + esc(t.id) + '">지우기</button></div>').join("")
     : '<div class="empty">등록한 곳이 없습니다.</div>';
 }
@@ -4500,7 +4574,7 @@ document.getElementById("ai-add").onclick = async (e) => {
     showToast("'" + aiName(res.added.kind, res.added.name) + "' 등록했습니다.");
     loadAiChoices(AI_KIND);
   }catch(err){ showErr(err.message || String(err)); document.getElementById("scroll-area").scrollTop = 0; }
-  finally{ btn.disabled = false; btn.textContent = "프로젝트 추가"; }
+  finally{ btn.disabled = false; btn.textContent = "이 AI 추가하기"; }
 };
 document.getElementById("ai-how").onclick = () => {
   document.getElementById("help-toggle").click();

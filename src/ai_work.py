@@ -308,6 +308,9 @@ def update_target(tid: str, body: dict[str, Any]) -> None:
 def remove_target(tid: str) -> None:
     with _LOCK:
         data = _load()
+        for t in data["targets"]:
+            if t["id"] == tid:
+                data.get("pending", {}).pop(t["ref"], None)
         data["targets"] = [t for t in data["targets"] if t["id"] != tid]
         data["learned"] = {k: v for k, v in data["learned"].items() if v != tid}
         _save(data)
@@ -350,8 +353,8 @@ def build_prompt(job: dict[str, Any], detail: str, ask_report: bool) -> str:
     if ask_report and job["kind"] in ("claude_project", "antigravity"):
         lines += [
             "",
-            f"(끝나거나 나에게 물어볼 것이 생기면 이 PC의 {report_dir() / (job['id'] + '.txt')} 파일에 "
-            "무엇을 확인하면 되는지 한 줄만 적어 줘. 개인정보는 쓰지 마.)",
+            f"(나에게 물어볼 것이 생기거나 일이 끝날 때마다, 이 PC의 {report_dir() / (job['id'] + '.txt')} 파일을 "
+            "새로 써 줘. '질문: ' 또는 '완료: '로 시작하는 쉬운 한 문장이면 돼. 개인정보는 쓰지 마.)",
         ]
     return "\n".join(lines)
 
@@ -374,13 +377,25 @@ def send(body: dict[str, Any]) -> dict[str, Any]:
             mark = claude_sidebar.read().get(t["ref"])
             if mark and mark["state"] == "check":
                 job["old_mark"] = mark["text"]
-        prompt = build_prompt(job, str(body.get("detail") or "").strip(), data["ask_report"])
+        prompt = job["prompt"] = build_prompt(job, str(body.get("detail") or "").strip(), data["ask_report"])
         report_dir().mkdir(parents=True, exist_ok=True)
         launch(url)
         data["jobs"] = [j for j in data["jobs"] if j["key"] != key] + [job]
+        _clean_reports({j["id"] for j in data["jobs"]})
         data["learned"][norm_title(title)] = t["id"]
+        data.get("pending", {}).pop(t["ref"], None)
         _save(data)
     return {"job": job, "prompt": prompt, "target": t}
+
+
+def _clean_reports(keep: set[str]) -> None:
+    """목록에서 뺀 일에 나중에 적힌 한 줄은 하루 뒤 지운다."""
+    for p in report_dir().glob("*.txt"):
+        try:
+            if re.fullmatch(r"[0-9a-f]{10}", p.stem) and p.stem not in keep and time.time() - p.stat().st_mtime > 86400:
+                p.unlink()
+        except OSError:
+            continue
 
 
 def open_job(jid: str) -> dict[str, Any]:
@@ -409,7 +424,8 @@ def set_job_state(jid: str, state: str) -> None:
     with _LOCK:
         data = _load()
         job = _find(data["jobs"], jid, "업무")
-        job.update(state=state, manual=True, note="")
+        job.pop("reminded", None)
+        job.update(state=state, manual=True, note="", wait_at=time.time(), note_ack=job.get("note_at", 0))
         _save(data)
 
 
@@ -421,11 +437,32 @@ def _ack_gemini() -> None:
         _save(data)
 
 
+def _ack_target(tid: str) -> None:
+    """[다 봤어요]: 맡기지 않은 일의 답을 목록에서 뺀다."""
+    with _LOCK:
+        data = _load()
+        t = _find(data["targets"], tid, "보낼 곳")
+        if t["kind"] == "gemini":
+            data["gemini_ack"] = time.time()
+        else:
+            data.get("pending", {}).pop(t["ref"], None)
+            mark = claude_sidebar.read().get(t["ref"])
+            if mark and mark["state"] == "check":
+                data.setdefault("mark_ack", {})[t["ref"]] = mark["text"]
+        _save(data)
+
+
 def remove_job(jid: str) -> None:
     with _LOCK:
         data = _load()
         if any(j["id"] == jid and j["kind"] == "gemini" for j in data["jobs"]):
             data["gemini_ack"] = time.time()
+        for j in data["jobs"]:
+            if j["id"] == jid and j["kind"] == "claude_project":
+                # 끝낸 일이 남긴 표시는 새 글로 다시 알리지 않는다
+                mark = claude_sidebar.read().get(j["ref"])
+                if mark and mark["state"] == "check":
+                    data.setdefault("mark_ack", {})[j["ref"]] = mark["text"]
         data["jobs"] = [j for j in data["jobs"] if j["id"] != jid]
         _save(data)
     if re.fullmatch(r"[0-9a-f]{10}", jid):
@@ -433,6 +470,7 @@ def remove_job(jid: str) -> None:
 
 
 # ---------- 상태 읽기 ----------
+_HIDDEN = ("seen", "old_mark", "mark_n", "note_at", "note_ack", "wait_at", "reminded")  # 화면에 보내지 않는 기록
 _MARKS: dict[str, str] = {}  # 프로젝트별로 마지막에 알린 표시
 
 
@@ -460,21 +498,68 @@ def _antigravity_rows(project_ids: set[str], since: float) -> list[tuple[str, st
 
 
 def _report_note(job: dict[str, Any]) -> str | None:
+    """AI가 적어 둔 한 줄. 이미 보고 넘어간 줄은 다시 쓰지 않는다."""
     p = report_dir() / f"{job['id']}.txt"
     try:
-        if p.stat().st_size > 20000:
-            return "확인할 내용이 있습니다"
-        text = p.read_text(encoding="utf-8-sig", errors="replace").strip()
+        st = p.stat()
+        if st.st_mtime <= job.get("note_ack", 0):
+            return None
+        text = "확인할 내용이 있습니다" if st.st_size > 20000 else p.read_text(encoding="utf-8-sig", errors="replace").strip()
     except OSError:
         return None
-    return text.splitlines()[-1].strip()[:90] if text else None
+    if not text:
+        return None
+    if st.st_mtime > job.get("note_at", 0) > job.get("note_ack", 0) and job["state"] == "check":
+        job["more"] = True  # 아직 안 본 사이에 새로 물어봄
+    job["note_at"] = st.st_mtime
+    return text.splitlines()[-1].strip()[:300]
+
+
+def _has_fresh_note(job: dict[str, Any]) -> bool:
+    try:
+        st = (report_dir() / f"{job['id']}.txt").stat()
+    except OSError:
+        return False
+    return st.st_size > 0 and st.st_mtime > job.get("note_ack", 0)
+
+
+_SESSION_FILES: dict[str, Path] = {}
+
+
+def _session_note(job: dict[str, Any]) -> str:
+    """클로드 코드 대화가 마지막에 남긴 요약 한 줄. 없으면 빈 글자."""
+    ref = job["ref"]
+    p = _SESSION_FILES.get(ref)
+    if p is None:
+        roots = [Path(os.environ.get("LOCALAPPDATA") or "") / "Claude-Data",
+                 Path(os.environ.get("APPDATA") or "") / "Claude" / "claude-code-sessions"]
+        p = next((f for r in roots if r.is_absolute() and r.is_dir() for f in r.rglob(f"{ref}.json")), None)
+        if p is None:
+            return ""
+        _SESSION_FILES[ref] = p
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if float(d.get("lastTurnEdgeAt") or 0) / 1000 < job["sent_at"]:
+            return ""
+        s = d.get("postTurnSummary") or {}
+        ask, done = str(s.get("needs_action") or "").strip(), str(s.get("status_detail") or "").strip()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
+    return ("질문: " + ask if ask else "완료: " + done if done else "")[:300]
 
 
 def _project_state(job: dict[str, Any], p: dict[str, str]) -> tuple[str, str] | None:
     """클로드 목록의 표시 → 업무 상태."""
     if p["state"] == "check":
-        return None if job.get("old_mark") == p["text"] else ("check", p["text"])
+        if job.get("old_mark") == p["text"]:
+            return None
+        n = sum(int(x) for x in re.findall(r"\d+", p["text"]))
+        if n > job.get("mark_n", 0) > 0:
+            job["more"] = True  # 안 본 사이에 새 글이 더 옴
+        job["mark_n"] = n
+        return "check", p["text"]
     job.pop("old_mark", None)
+    job.pop("mark_n", None)
     if p["state"] == "working":
         return "working", ""
     # 표시가 사라짐 = 사용자가 클로드에서 봄
@@ -503,7 +588,7 @@ def _read_state(
         got = _project_state(job, projects[job["ref"]])
         note = _report_note(job) if got and got[0] == "check" else None
         return ("check", note) if note else got
-    note = _report_note(job) if job["state"] != "read" else None
+    note = _report_note(job)
     if note:
         return "check", note
     if job["kind"] == "claude_session":
@@ -512,13 +597,41 @@ def _read_state(
                 continue
             if float(s.get("promptedAt") or 0) / 1000 < job["sent_at"]:
                 return None  # 아직 이 업무를 시작하지 않음
-            return ("working", "") if s.get("status") in ("busy", "shell") else ("check", "")
+            return ("working", "") if s.get("status") in ("busy", "shell") else ("check", _session_note(job))
     if job["kind"] == "antigravity":
         stamp = datetime.fromtimestamp(job["sent_at"], timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         for pid, status, started in anti:
             if pid == job["ref"] and str(started) >= stamp:
                 return ("check", "") if status.endswith("IDLE") else ("working", "")
     return None
+
+
+REMIND_AFTER = 3600  # 이만큼 그대로 두면 한 번 더 알린다
+
+
+def _remind(data: dict[str, Any], gemini_at: float) -> bool:
+    """오래 그대로인 것이 있으면 한 번만, 여러 개는 묶어서 다시 알린다."""
+    now = time.time()
+    if now - float(data.get("remind_at") or 0) < REMIND_AFTER / 2:
+        return False
+    late = [x for x in data["jobs"] if x["state"] in ("check", "read") and x.get("wait_at")]
+    late += [x for x in data["pending"].values()]
+    # 하나가 때가 되면 절반 넘게 기다린 것도 함께 묶는다
+    late = [x for x in late if not x.get("reminded") and now - (x.get("wait_at") or x.get("at")) >= REMIND_AFTER / 2]
+    due = any(now - (x.get("wait_at") or x.get("at")) >= REMIND_AFTER for x in late)
+    gemini_late = (
+        not any(j["kind"] == "gemini" and j["state"] == "check" for j in data["jobs"])
+        and gemini_at > float(data.get("gemini_reminded") or 0)
+        and now - gemini_at >= REMIND_AFTER
+    )
+    if not due and not gemini_late:
+        return False
+    for x in late:
+        x["reminded"] = True
+    if gemini_late:
+        data["gemini_reminded"] = gemini_at
+    data["remind_at"] = now
+    return True
 
 
 def snapshot() -> dict[str, Any]:
@@ -550,42 +663,87 @@ def snapshot() -> dict[str, Any]:
             changed = False
             asked = [j for j in jobs if j["kind"] == "gemini"]
             last_asked = max(asked, key=lambda j: j["sent_at"])["id"] if asked else ""
+            noted = [j["ref"] for j in jobs if j["kind"] == "claude_project" and _has_fresh_note(j)]
             for job in jobs:
-                before = (job.get("old_mark"), job.get("seen"))
+                before = [job.get(k) for k in _HIDDEN]
                 if job["kind"] == "gemini":
                     # 어느 질문의 답인지는 알 수 없어 마지막에 보낸 일로 본다
                     got = _gemini_state(job, answer_at, ack) if job["id"] == last_asked else None
                 else:
                     got = _read_state(job, sessions, anti, projects)
-                changed = changed or before != (job.get("old_mark"), job.get("seen"))
+                more = job.pop("more", False)
+                if got and got[0] == "check" and job["ref"] in noted and not _has_fresh_note(job) \
+                        and job.get("mark_n", 0) <= noted.count(job["ref"]):
+                    got = None  # 같은 프로젝트에 맡긴 다른 일이 물어본 것
+                changed = changed or before != [job.get(k) for k in _HIDDEN]
                 # 읽은 값이 지난번과 같으면 사용자가 직접 바꾼 상태를 그대로 둔다
-                if got is None or list(got) == job.get("seen"):
+                if got is None or (list(got) == job.get("seen") and not more):
                     continue
                 job["seen"] = list(got)
                 changed = True
-                if got[0] == "check" and (job["state"] != "check" or job["kind"] == "gemini"):
+                if got[0] == "check" and (job["state"] != "check" or job["kind"] == "gemini" or more):
                     alerts.append({"title": job["title"], "target": job["target_name"], "kind": job["kind"], "note": got[1]})
-                job.update(state=got[0], note=got[1], manual=False)
+                if got[0] == "check" and (job["state"] != "check" or more or not job.get("wait_at")):
+                    job["wait_at"] = time.time()
+                    job.pop("reminded", None)
+                if got[0] != "check":
+                    job["note_ack"] = job.get("note_at", 0)
+                # 열어 보기만 하고 아직 안 끝낸 일은 물어본 내용을 남겨 둔다
+                job.update(state=got[0], note=job["note"] if got[0] == "read" else got[1], manual=False)
             if changed:
                 _save(data)
         # 여기서 보내지 않은 일이라도, 등록한 프로젝트에 새 답이 있으면 알린다
         shown = {j["ref"] for j in jobs if j["state"] == "check"}  # 제미나이의 ref는 빈 글자
+        dirty = False
+        pending = data.setdefault("pending", {})  # 맡기지 않은 일의 답: 다 봤다고 할 때까지 남긴다
         for t in data["targets"]:
-            p = projects.get(t["ref"]) if t["kind"] == "claude_project" else None
-            if t["kind"] == "gemini" and answer_at:
-                new = answer_at > ack
-                p = {"state": "check" if new else "", "text": time.strftime("%H:%M", time.localtime(answer_at)) + " 답변 도착"}
-            mark = p["text"] if p and p["state"] == "check" else ""
-            if mark and t["ref"] not in shown:
-                attention.append({"target": t["id"], "name": t["name"], "kind": t["kind"], "text": mark})
-            if p and mark != _MARKS.get(t["ref"], ""):
-                if mark and t["ref"] not in shown:
-                    alerts.append({"title": mark, "target": t["name"], "kind": t["kind"], "note": ""})
-                _MARKS[t["ref"]] = mark
+            ref = t["ref"]
+            if t["kind"] == "gemini":
+                text = time.strftime("%H:%M", time.localtime(answer_at)) + " 답변 도착" if answer_at > ack else ""
+                if text and ref not in shown:
+                    attention.append({"target": t["id"], "name": t["name"], "kind": t["kind"], "text": text,
+                                      "seen": answer_at <= float(data.get("gemini_seen") or 0)})
+            elif t["kind"] == "claude_project":
+                p = projects.get(ref)
+                text = p["text"] if p and p["state"] == "check" else ""
+                done_mark = data.get("mark_ack", {}).get(ref)
+                if p and done_mark is not None:
+                    if text == done_mark:
+                        text = ""
+                    else:
+                        del data["mark_ack"][ref]
+                        dirty = True
+                old = pending.get(ref)
+                if ref in shown or (p and p["state"] == "working"):
+                    new = None
+                elif text:
+                    new = old if old and old["text"] == text and not old["seen"] else {"text": text, "seen": False, "at": time.time()}
+                else:
+                    new = {**old, "seen": True} if old and p else old
+                if new != old:
+                    dirty = True
+                    if new:
+                        pending[ref] = new
+                    else:
+                        del pending[ref]
+                if new:
+                    attention.append({"target": t["id"], "name": t["name"], "kind": t["kind"], "text": new["text"], "seen": new["seen"]})
+            else:
+                continue
+            if text != _MARKS.get(ref, ""):
+                if text and ref not in shown:
+                    alerts.append({"title": text, "target": t["name"], "kind": t["kind"], "note": ""})
+                _MARKS[ref] = text
+        if data["enabled"] and _remind(data, answer_at if answer_at > ack else 0.0):
+            dirty = True
+            n = len(attention) + sum(j["state"] in ("check", "read") for j in jobs)
+            alerts.append({"title": f"아직 안 끝낸 AI 일이 {n}개 있어요", "target": "", "kind": "remind", "note": ""})
+        if dirty:
+            _save(data)
         return {
             "attention": attention,
             "enabled": data["enabled"], "ask_report": data["ask_report"], "targets": data["targets"],
-            "jobs": [{k: v for k, v in j.items() if k not in ("seen", "old_mark")} for j in jobs],
+            "jobs": [{k: v for k, v in j.items() if k not in _HIDDEN} for j in jobs],
             "learned": data["learned"], "alerts": alerts,
         }
 
@@ -618,9 +776,12 @@ def handle(action: str, body: dict[str, Any]) -> dict[str, Any]:
         t = _find(_load()["targets"], str(body.get("id") or ""), "보낼 곳")
         launch(target_url(t))
         if t["kind"] == "gemini":
-            _ack_gemini()
-    elif action == "ack-gemini":
-        _ack_gemini()
+            with _LOCK:
+                data = _load()
+                data["gemini_seen"] = time.time()
+                _save(data)
+    elif action == "ack-target":
+        _ack_target(str(body.get("id") or ""))
     elif action == "verify":
         return verify_opened(str(body.get("target") or ""))
     elif action == "state":

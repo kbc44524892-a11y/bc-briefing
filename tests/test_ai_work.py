@@ -136,6 +136,72 @@ class StateTest(AiCase):
             s = ai_work.snapshot()
             self.assertEqual((s["jobs"][0]["state"], len(s["alerts"])), (want, alerts), (state, text))
 
+    def write(self, jid, text, at):
+        p = ai_work.report_dir() / f"{jid}.txt"
+        p.write_text(text, encoding="utf-8")
+        os.utime(p, (at, at))
+
+    def step(self):
+        s = ai_work.snapshot()
+        return s["jobs"][0]["state"], s["jobs"][0]["note"], len(s["alerts"])
+
+    def test_whole_day_of_questions(self):
+        jid = self.send(self.add(kind="claude", address=CHAN))["job"]["id"]
+        now = time.time()
+        self.write(jid, "질문: 하나", now + 1)
+        self.mark("check", "준비된 항목 1개")
+        self.assertEqual(self.step(), ("check", "질문: 하나", 1))
+        self.mark("")  # 열어 보기만 함
+        self.assertEqual(self.step(), ("read", "질문: 하나", 0))
+        self.mark("working", "작업 중 1개")
+        self.assertEqual(self.step(), ("working", "", 0))
+        self.mark("check", "준비된 항목 1개")  # 표시가 글보다 먼저 옴: 옛 질문을 다시 보이지 않는다
+        self.assertEqual(self.step(), ("check", "준비된 항목 1개", 1))
+        self.write(jid, "질문: 둘", now + 2)
+        self.assertEqual(self.step(), ("check", "질문: 둘", 0))
+        self.write(jid, "질문: 셋", now + 3)  # 안 본 사이에 또 물어봄
+        self.assertEqual(self.step(), ("check", "질문: 셋", 1))
+        self.assertEqual(self.step(), ("check", "질문: 셋", 0))
+
+    def test_two_jobs_in_one_project(self):
+        t = self.add(kind="claude", address=CHAN)
+        a = ai_work.send({"key": "ev:1", "title": "가", "target": t["id"]})["job"]["id"]
+        ai_work.send({"key": "ev:2", "title": "나", "target": t["id"]})
+        self.write(a, "질문: 가?", time.time() + 1)
+        self.mark("check", "준비된 항목 1개")
+        s = ai_work.snapshot()
+        self.assertEqual(([j["state"] for j in s["jobs"]], len(s["alerts"])), (["check", "sent"], 1))
+        self.mark("check", "준비된 항목 2개")  # 적지 않은 다른 일도 답이 옴
+        self.assertEqual([j["state"] for j in ai_work.snapshot()["jobs"]], ["check", "check"])
+
+    def test_finished_job_does_not_come_back(self):
+        jid = self.send(self.add(kind="claude", address=CHAN))["job"]["id"]
+        self.mark("check", "준비된 항목 1개")
+        ai_work.snapshot()
+        ai_work.remove_job(jid)
+        s = ai_work.snapshot()
+        self.assertEqual((s["attention"], s["alerts"]), ([], []))
+        self.mark("")
+        ai_work.snapshot()
+        self.mark("check", "준비된 항목 1개")
+        self.assertEqual(len(ai_work.snapshot()["attention"]), 1)
+
+    def test_session_question_text(self):
+        self.send(self.add(kind="claude_session", ref=LOCAL, name="대화"))
+        d = self.tmp / ".claude" / "sessions"
+        d.mkdir(parents=True)
+        (d / "1.json").write_text(json.dumps(
+            {"hostSessionId": LOCAL, "status": "idle", "promptedAt": (time.time() + 5) * 1000}), encoding="utf-8")
+        self.assertEqual((self.job()["state"], self.job()["note"]), ("check", ""))
+        c = self.tmp / "Claude-Data" / "x"
+        c.mkdir(parents=True)
+        ai_work._SESSION_FILES.clear()
+        self.addCleanup(ai_work._SESSION_FILES.clear)
+        (c / f"{LOCAL}.json").write_text(json.dumps({"lastTurnEdgeAt": (time.time() + 9) * 1000,
+            "postTurnSummary": {"needs_action": "색을 골라 주세요", "status_detail": "x"}}), encoding="utf-8")
+        s = ai_work.snapshot()
+        self.assertEqual((s["jobs"][0]["note"], len(s["alerts"])), ("질문: 색을 골라 주세요", 0))
+
     def test_mark_older_than_send_is_not_this_jobs_answer(self):
         t = self.add(kind="claude", address=CHAN)
         self.mark("check", "준비된 항목 1개")
@@ -181,8 +247,50 @@ class StateTest(AiCase):
         self.assertEqual((len(s["attention"]), len(s["alerts"])), (1, 1))
         s = ai_work.snapshot()
         self.assertEqual((len(s["attention"]), len(s["alerts"])), (1, 0))
+        self.mark("")  # 열어 보기만 해도 남는다
+        self.assertEqual([a["seen"] for a in ai_work.snapshot()["attention"]], [True])
+        self.mark("check", "준비된 항목 1개")  # 새 답
+        s = ai_work.snapshot()
+        self.assertEqual(([a["seen"] for a in s["attention"]], len(s["alerts"])), ([False], 1))
+        s = ai_work.handle("ack-target", {"id": s["targets"][0]["id"]})
+        self.assertEqual((s["attention"], s["alerts"]), ([], []))
         self.mark("")
+        ai_work.snapshot()
+        self.mark("check", "준비된 항목 1개")
+        ai_work.snapshot()
+        self.mark("working", "작업 중 1개")  # 대답해서 다시 일함
         self.assertEqual(ai_work.snapshot()["attention"], [])
+
+    def age(self, sec):
+        with ai_work._LOCK:
+            d = ai_work._load()
+            for x in d["jobs"] + list(d.get("pending", {}).values()):
+                for k in ("wait_at", "at"):
+                    if k in x:
+                        x[k] -= sec
+            d["remind_at"] = d.get("remind_at", 0) - sec
+            ai_work._save(d)
+
+    def test_reminds_once_when_left_alone(self):
+        jid = self.send(self.add(kind="claude", address=CHAN))["job"]["id"]
+        kinds = lambda: [a["kind"] for a in ai_work.snapshot()["alerts"]]  # noqa: E731
+        self.mark("check", "준비된 항목 1개")
+        self.assertEqual(kinds(), ["claude_project"])
+        self.mark("")
+        self.assertEqual(kinds(), [])
+        self.age(3500)
+        self.assertEqual(kinds(), [])
+        self.age(200)
+        self.assertEqual(kinds(), ["remind"])
+        self.age(9000)
+        self.assertEqual(kinds(), [])
+        self.mark("check", "준비된 항목 1개")  # 새로 물어보면 다시 센다
+        self.assertEqual(kinds(), ["claude_project"])
+        self.age(4000)
+        self.assertEqual(kinds(), ["remind"])
+        ai_work.remove_job(jid)
+        self.age(9000)
+        self.assertEqual(kinds(), [])
 
     def test_gemini_answer_flow(self):
         t = self.add(kind="gemini")
@@ -209,8 +317,9 @@ class StateTest(AiCase):
         self.answer = 0.0  # 윈도우가 알림을 지워도 남아 있어야 한다
         s = ai_work.snapshot()
         self.assertEqual((len(s["attention"]), len(s["alerts"])), (1, 0))
-        ai_work.handle("open-target", {"id": t["id"]})
-        self.assertEqual(ai_work.snapshot()["attention"], [])
+        s = ai_work.handle("open-target", {"id": t["id"]})
+        self.assertEqual([a["seen"] for a in s["attention"]], [True])
+        self.assertEqual(ai_work.handle("ack-target", {"id": t["id"]})["attention"], [])
 
     def test_gemini_toast_reading(self):
         d = self.tmp / "Microsoft" / "Windows" / "Notifications"
