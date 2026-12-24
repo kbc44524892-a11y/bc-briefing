@@ -1166,7 +1166,7 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
             <input type="file" id="cfg-restore-file" accept=".json" hidden>
           </span>
         </div>
-        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑 v2.5.4</span><span>Made by 김병철</span></div>
+        <div class="cfg-credit"><span id="cfg-ver-label">BC 브리핑</span><span>Made by 김병철</span></div>
       </div>
 
       <div class="onboard-tip" id="onboard-tip">
@@ -1340,7 +1340,7 @@ function findLiveRow(key, fallbackRow){
 function hasActiveInlineEditor(){
   if(IN_FLIGHT_WRITES > 0) return true;
   if(document.querySelector("#app [data-row].busy")) return true;
-  if(document.querySelector("#app .memobox textarea, #app .mi textarea")) return true;
+  if(document.querySelector("#app .memobox, #app .mi textarea")) return true;
   return false;
 }
 function applyRecentLocalWrites(kind, list, fetchEpoch){
@@ -1440,8 +1440,9 @@ const KR_HOLIDAYS = new Set([
   "2026-01-01",
   "2026-02-16","2026-02-17","2026-02-18",
   "2026-03-01","2026-03-02",
-  "2026-05-05","2026-05-24","2026-05-25",
+  "2026-05-01","2026-05-05","2026-05-24","2026-05-25",
   "2026-06-03","2026-06-06",
+  "2026-07-17",
   "2026-08-15","2026-08-17",
   "2026-09-24","2026-09-25","2026-09-26",
   "2026-10-03","2026-10-05","2026-10-09",
@@ -1450,8 +1451,9 @@ const KR_HOLIDAYS = new Set([
   "2027-01-01",
   "2027-02-06","2027-02-07","2027-02-08","2027-02-09",
   "2027-03-01",
-  "2027-05-05","2027-05-13",
+  "2027-05-01","2027-05-03","2027-05-05","2027-05-13",
   "2027-06-06",
+  "2027-07-17","2027-07-19",
   "2027-08-15","2027-08-16",
   "2027-09-14","2027-09-15","2027-09-16",
   "2027-10-03","2027-10-04","2027-10-09","2027-10-11",
@@ -1461,8 +1463,9 @@ const KR_HOLIDAYS = new Set([
   "2028-01-26","2028-01-27","2028-01-28",
   "2028-03-01",
   "2028-04-12",
-  "2028-05-02","2028-05-05",
+  "2028-05-01","2028-05-02","2028-05-05",
   "2028-06-06",
+  "2028-07-17",
   "2028-08-15",
   "2028-10-02","2028-10-03","2028-10-04","2028-10-05","2028-10-09",
   "2028-12-25"
@@ -1554,7 +1557,11 @@ function parseWhen(text){
   let date = null, time = null, rrule = null, rlabel = null, clean = text, m;
   const cut = (frag)=>{ clean = clean.replace(frag," "); };
   const [ty,tm,td] = T.split("-").map(Number);
+  // 20.5만원, 13/45처럼 날짜가 될 수 없는 숫자는 날짜로 보지 않음
+  const isMD = (mo,da)=> +mo>=1 && +mo<=12 && +da>=1 && +da<=daysInMonth(2028, +mo);
   const nearestMD = (mo,da)=>{
+    if(!isMD(mo,da)) return null;
+    da = Math.min(da, daysInMonth(ty, mo));
     let iso = isoOf(ty,mo,da);
     if(dayNum(iso) < dayNum(T)) iso = isoOf(ty+1,mo,da);
     return iso;
@@ -1675,7 +1682,7 @@ function parseWhen(text){
     else if((m = clean.match(/\(\s*(\d{1,2})\s*,\s*(\d{1,2})(?:\s*[,(\s]\s*[월화수목금토일]|\s*\))/))){
       date = nearestMD(+m[1], +m[2]); if(date) cut(m[0]);
     }
-    else if((m = clean.match(/(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/))){
+    else if((m = clean.match(/(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/)) && isMD(m[2], m[3])){
       if(m[1]){
         const mo = +m[2], da = +m[3];
         if(mo>=1 && mo<=12 && da>=1 && da<=31){ date = isoOf(ty+1, mo, Math.min(da, daysInMonth(ty+1, mo))); cut(m[0]); }
@@ -1683,7 +1690,7 @@ function parseWhen(text){
         date = nearestMD(+m[2], +m[3]); cut(m[0]);
       }
     }
-    else if((m = clean.match(/(?:^|[^0-9])(\d{1,2})\s*[.\/]\s*(\d{1,2})\.?(?!\d)/))){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
+    else if((m = clean.match(/(?:^|[^0-9])(\d{1,2})\s*[.\/]\s*(\d{1,2})\.?(?!\d)/)) && isMD(m[1], m[2])){ date = nearestMD(+m[1],+m[2]); cut(m[0]); }
     else if((m = clean.match(/(?:내년|명년)\s*(\d{1,2})\s*월(?:\s*달)?\s*(?:(초|중순|하순|말일|마지막\s*날|말)(?:\s*(?:까지|전까지|내로|안으로|이내에?|에|마감|한))?|(?:내로|안으로|이내에?|안에|중에?|중으로|전까지|까지|마감|한))/))){
       const mo = +m[1];
       if(mo>=1 && mo<=12){
@@ -1829,13 +1836,13 @@ function parseWhen(text){
   }
 
   // 3) 시간 인식 (오전/오후 H:MM 포함)
-  if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
+  if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?!\s*간(?!담))(?:\s*(\d{1,2})\s*분|\s*(반))?/))){
     let h = +m[2], mi = m[4] ? 30 : (m[3] ? +m[3] : 0);
     if((m[1]==="오후"||m[1]==="저녁"||m[1]==="밤") && h<12) h += 12;
     else if(m[1]==="낮" && h>=1 && h<=6) h += 12;
     else if((m[1]==="오전"||m[1]==="아침") && h===12) h = 0;
     else if(!m[1] && h>=1 && h<=6) h += 12;
-    if(h<=23){ time = pad(h)+":"+pad(mi); cut(m[0]); }
+    if(h<=23 && mi<=59){ time = pad(h)+":"+pad(mi); cut(m[0]); }
   } else if((m = clean.match(/(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2}):(\d{2})(?::\d{2})?/))){
     let h = +m[2], mi = +m[3];
     if((m[1]==="오후"||m[1]==="저녁"||m[1]==="밤") && h<12) h += 12;
@@ -1866,20 +1873,36 @@ async function apiPost(path, payload){
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload || {})
   });
-  const data = await res.json();
-  if(!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return await readApi(res);
+}
+async function readApi(res){
+  let data = null;
+  try{ data = await res.json(); }catch(_){}
+  if(!res.ok || !data){
+    const err = new Error((data && data.error) || ("HTTP " + res.status));
+    err.code = (data && data.code) || "error";
+    err.retryable = Boolean(data && data.retryable);
+    throw err;
+  }
   return data;
 }
 async function call(server, tool, input){
   return await apiPost("/api/tool", { server, tool, input });
 }
-function showErr(msg){ document.getElementById("errbox").innerHTML = '<div class="err">'+esc(msg)+'</div>'; }
+function showErr(msg, withReload){
+  document.getElementById("errbox").innerHTML = '<div class="err">'+esc(msg)+
+    (withReload ? ' <button class="btn" type="button" data-act="reload" style="margin-left:6px">다시 불러오기</button>' : '')+'</div>';
+}
 function clearErr(){ document.getElementById("errbox").innerHTML = ""; }
 
 /* ---------- 데이터 로드 ---------- */
+function loginExpiryText(iso){
+  if(!iso) return "";
+  const d = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(iso));
+  return " (구글이 정한 로그인 유효기간 " + fmt(d) + "까지)";
+}
 async function loadMeta(){
-  const res = await fetch("/api/meta", { cache: "no-store" });
-  const meta = await res.json();
+  const meta = await readApi(await fetch("/api/meta", { cache: "no-store" }));
   CAL = meta.config.calendar_id || "primary";
   TASKLIST = meta.config.tasklist_id || "@default";
   NOTES = meta.notes || [];
@@ -1897,7 +1920,7 @@ async function loadMeta(){
   document.getElementById("opacity-val").textContent = opPct + "%";
 
   const st = meta.status || {};
-  let stMsg = "구글 계정: " + (st.google_authorized ? "연결됨 ✓" : (st.needs_scope_upgrade ? "권한 재인증 필요(Google Tasks 추가)" : "미연결"));
+  let stMsg = "구글 계정: " + (st.google_authorized ? "연결됨 ✓" + loginExpiryText(st.login_expires_at) : st.google_expired ? "로그인 만료 — 다시 연결해 주세요" : (st.needs_scope_upgrade ? "권한 재인증 필요(Google Tasks 추가)" : "미연결"));
   if(!st.credentials_exists) stMsg += " · credentials.json 없음";
   document.getElementById("cfg-status").textContent = stMsg;
   return st;
@@ -1982,6 +2005,27 @@ async function loadTasks(){
   }
   TASKS = merged;
 }
+async function withRetry(fn){
+  // 일시적인 통신 오류만 최대 2회 더 시도
+  for(let i = 0; ; i++){
+    try{ return await fn(); }
+    catch(e){
+      if(i >= 2 || !e.retryable) throw e;
+      await new Promise(r => setTimeout(r, 800 * (i + 1)));
+    }
+  }
+}
+async function refreshAfterWrite(...loaders){
+  try{ for(const fn of loaders) await withRetry(fn); }
+  catch(e){ showErr("등록·변경은 완료됐지만 목록을 새로 불러오지 못했습니다. " + (e.message || String(e)), true); }
+  render();
+}
+function showAuthNeeded(msg){
+  document.getElementById("app").innerHTML = "";
+  loaded = false;
+  showErr(msg);
+  document.getElementById("cfg-panel").classList.add("show");
+}
 async function loadAll(){
   if(isLoadingAll) return;
   isLoadingAll = true;
@@ -1992,18 +2036,25 @@ async function loadAll(){
     renderNotes();
     renderHist();
     if(!st.google_authorized){
-      document.getElementById("app").innerHTML = "";
-      showErr("구글 계정(캘린더 + Google Tasks) 연결이 필요합니다. 오른쪽 위 ⚙ 버튼에서 연결해 주세요.");
-      document.getElementById("cfg-panel").classList.add("show");
+      showAuthNeeded(st.google_expired
+        ? "구글 로그인이 만료되었습니다. 아래 설정에서 [구글 계정 연결]을 눌러 다시 로그인해 주세요."
+        : "구글 계정(캘린더 + Google Tasks) 연결이 필요합니다. 오른쪽 위 ⚙ 버튼에서 연결해 주세요.");
       return;
     }
-    await Promise.all([loadCalendar(), loadTasks()]);
+    await withRetry(loadCalendar);
+    await withRetry(loadTasks);
     clearErr();
     loaded = true; lastLoad = Date.now();
-    render();
+    // 불러오는 사이 사용자가 메모·날짜 창을 열었으면 입력 중인 내용을 지우지 않음
+    if(!hasActiveInlineEditor()) render();
   }catch(e){
+    if(e.code === "auth"){
+      showAuthNeeded(e.message);
+      try{ await loadMeta(); }catch(_){}
+      return;
+    }
     if(!loaded) document.getElementById("app").innerHTML = "";
-    showErr("데이터를 불러오지 못했습니다. " + (e.message || String(e)));
+    showErr("데이터를 불러오지 못했습니다. " + (e.message || String(e)), true);
   }finally{
     isLoadingAll = false;
   }
@@ -2023,6 +2074,7 @@ function parseEvent(e){
     kind:"ev", id:e.id, recurringId:e.recurringEventId||null, date, title:displayTitle, starred, state, rawSummary:s, desc:e.description||"",
     timed: (e.start && e.start.dateTime) ? e.start.dateTime.slice(11,16) : null,
     endTimed: (e.end && e.end.dateTime) ? e.end.dateTime.slice(11,16) : null,
+    spanDays: (raw && e.end && (e.end.date || e.end.dateTime)) ? Math.max(0, dayNum((e.end.date || e.end.dateTime).slice(0,10)) - dayNum(date)) : 0,
     dd: dayNum(date)-dayNum(T)
   };
 }
@@ -2337,6 +2389,7 @@ async function doCheck(btn){
           : "[ ] " + it.rawSummary;
       }
       await call(GC, "update_event", { calendarId: CAL, eventId: it.id, summary: nextSummary });
+      recordLocalWrite("ev:" + it.id, { summary: nextSummary });
       it.rawSummary = nextSummary;
       it.state = willDone ? "done" : "open";
       const rawEv = EVENTS.find(e=> e.id === it.id);
@@ -2379,12 +2432,14 @@ async function doStar(btn){
       const body = (m ? m[2] : it.rawSummary).replace(/^★\s*/, "");
       const nextSummary = prefix + (willStar ? "★ " : "") + body;
       await call(GC, "update_event", { calendarId: CAL, eventId: it.id, summary: nextSummary });
+      recordLocalWrite("ev:" + it.id, { summary: nextSummary });
       const rawEv = EVENTS.find(e=> e.id === it.id);
       if(rawEv) rawEv.summary = nextSummary;
     } else {
       const clean = (it.rawTitle || it.title).replace(/^★\s*/, "");
       const nextTitle = (willStar ? "★ " : "") + clean;
       await call(GT, "update-tasks", { tasks: [{ id: it.id, content: nextTitle }] });
+      recordLocalWrite("task:" + it.id, { content: nextTitle });
       const rawTk = TASKS.find(t=> t.id === it.id);
       if(rawTk) rawTk.content = nextTitle;
     }
@@ -2851,7 +2906,7 @@ async function noteToCalendar(nid, mode){
     await logHist("캘린더 등록", title, "메모 「" + n.text + "」");
     delete NBUSY[nid];
     LAST_ADDED_KEY = (r && r.id) ? ("ev:" + r.id) : w.title;
-    await loadCalendar(); render(); popBadge();
+    await refreshAfterWrite(loadCalendar); popBadge();
     showToast("✓ 캘린더 등록 · " + w.title + " (" + suffix + ")");
   }catch(e){
     delete NBUSY[nid];
@@ -2871,7 +2926,7 @@ async function noteToTodo(nid){
     await logHist("할 일 등록", n.text, "메모를 Google Tasks로 보냄");
     delete NBUSY[nid];
     LAST_ADDED_KEY = n.text;
-    await loadTasks(); render(); popBadge();
+    await refreshAfterWrite(loadTasks); popBadge();
     showToast("✓ 할 일 등록 · " + n.text.slice(0, 28));
   }catch(e){
     delete NBUSY[nid];
@@ -2950,24 +3005,28 @@ async function goMove(it, box, w){
       const input = { calendarId: CAL, eventId: it.id, summary, description: desc };
       if(it.timed){
         input.startTime = d + "T" + it.timed + ":00";
-        input.endTime = d + "T" + (it.endTimed || it.timed) + ":00";
+        input.endTime = addDays(d, it.spanDays || 0) + "T" + (it.endTimed || it.timed) + ":00";
       } else {
         input.startTime = d + "T12:00:00+09:00";
-        input.endTime = addDays(d,1) + "T12:00:00+09:00";
+        input.endTime = addDays(d, Math.max(1, it.spanDays || 1)) + "T12:00:00+09:00";
         input.allDay = true;
       }
       await call(GC, "update_event", input);
+      recordLocalWrite("ev:" + it.id, { summary, desc: normNewlines(desc) });
       await logHist("날짜 이동", it.title, fmt(it.date) + " → " + fmt(d));
     } else {
       const p = parseWhen(it.title);
-      const desc = "실제 날짜 — " + d + "(" + DOW[dow(d)] + ")" + (w.time ? " " + w.time : " 종일") + "\n근거 — Google Tasks 「" + it.title + "」 (" + T + " 브리핑에서 날짜 지정)";
-      await call(GC, "create_event", makeEventInput(p.title, d, w.time, desc));
+      const desc = "실제 날짜 — " + d + "(" + DOW[dow(d)] + ")" + (w.time ? " " + w.time : " 종일") + "\n근거 — Google Tasks 「" + it.title + "」 (" + T + " 브리핑에서 날짜 지정)" +
+        (it.desc && it.desc.trim() ? "\n\n" + it.desc.trim() : "");
+      if(!box.dataset.created){
+        await call(GC, "create_event", makeEventInput((it.starred ? "★ " : "") + p.title, d, w.time, desc));
+        box.dataset.created = "1";
+      }
       await logHist("캘린더 등록", p.title + " (" + fmt(d) + (w.time ? " " + w.time : "") + ")", "Google Tasks 「" + it.title + "」에서 옮김");
       await call(GT, "complete-tasks", { ids: [it.id] });
     }
     clearErr();
-    await Promise.all([loadCalendar(), loadTasks()]);
-    render();
+    await refreshAfterWrite(loadCalendar, loadTasks);
     showToast("반영했습니다.");
   }catch(e){
     row.classList.remove("busy");
@@ -2994,7 +3053,7 @@ async function histDelete(hid){
   HIST = HIST.filter(h => h.id !== hid);
   renderHist();
   showToast("기록을 삭제했습니다.");
-  try{ await apiPost("/api/history/remove", { id: hid }); }catch(_){}
+  try{ const res = await apiPost("/api/history/remove", { id: hid }); HIST = res.history || HIST; renderHist(); }catch(_){}
 }
 function histRowHtml(h){
   const canRestore = h.kind === "완료" && Boolean(h.id);
@@ -3031,6 +3090,7 @@ async function histRestore(hid, btn){
         ? rawSummary.replace(/^\[[xX]\]/, "[ ]")
         : (/^\[\s*\]/.test(rawSummary) ? rawSummary : "[ ] " + rawSummary);
       await call(GC, "update_event", { calendarId: CAL, eventId: targetEv.id, summary: nextSummary });
+      recordLocalWrite("ev:" + targetEv.id, { summary: nextSummary });
       targetEv.summary = nextSummary;
       render();
       popBadge();
@@ -3057,7 +3117,8 @@ async function histRestore(hid, btn){
             removeLocalDoneTask(targetId);
             await loadTasks();
           }
-        }catch(_){
+        }catch(err){
+          if(err.retryable || err.code === "auth") throw err;
           restoredViaUncomplete = false;
         }
       }
@@ -3325,6 +3386,7 @@ document.addEventListener("click", (ev)=>{
   else if(act==="hrestore"){ histRestore(el.dataset.hid, el); }
   else if(act==="hdel"){ histDelete(el.dataset.hid); }
   else if(act==="expand-full") setMode("full");
+  else if(act==="reload"){ el.disabled = true; el.textContent = "불러오는 중..."; loadAll(); }
 });
 
 document.addEventListener("change", (ev)=>{
@@ -3478,7 +3540,7 @@ async function commitCapturedItems() {
     const dt = el.querySelector(".cap-in-date").value.trim();
     const tm = el.querySelector(".cap-in-time").value.trim();
     const memo = el.querySelector(".cap-in-memo").value.trim();
-    chosen.push({ title, target, date: dt, time: tm, memo });
+    chosen.push({ el, title, target, date: dt, time: tm, memo });
   }
   if (!chosen.length) { showToast("등록할 항목을 선택해 주세요."); return; }
 
@@ -3495,9 +3557,11 @@ async function commitCapturedItems() {
         ].filter(Boolean).join("\n");
         const evInput = makeEventInput(it.title, it.date, it.time || null, descLines);
         await call(GC, "create_event", evInput);
+        it.el.querySelector(".cap-chk").checked = false; // 중간에 실패해 다시 눌러도 중복 등록되지 않게
         logHist("캘린더 등록", evInput.summary, it.memo || "메시지 캡처");
       } else {
         await call(GT, "add-tasks", { tasks: [{ content: it.title, description: it.memo || "" }] });
+        it.el.querySelector(".cap-chk").checked = false;
         logHist("할 일 등록", it.title, it.memo || "메시지 캡처");
       }
       okCount += 1;
@@ -3506,13 +3570,12 @@ async function commitCapturedItems() {
     area.innerHTML = "";
     document.getElementById("clip-extract-btn").classList.remove("active");
     LAST_ADDED_KEY = chosen[0] ? chosen[0].title : null;
-    await Promise.all([loadCalendar(), loadTasks()]);
-    render(); popBadge();
+    await refreshAfterWrite(loadCalendar, loadTasks); popBadge();
     showToast("✓ " + okCount + "건 등록 완료 · " + (chosen[0] ? chosen[0].title.slice(0, 24) : ""));
   } catch (e) {
     btn.disabled = false;
     btn.textContent = "선택 항목 등록";
-    showErr("일정 등록 실패: " + (e.message || String(e)));
+    showErr((okCount ? okCount + "건은 등록했고 나머지는 실패했습니다. " : "일정 등록 실패: ") + (e.message || String(e)));
   }
 }
 
@@ -3545,6 +3608,7 @@ function applyExtractedResult(res, fallbackRaw) {
   renderCaptureCard();
 }
 
+let cropListeners = null;
 window.receiveCapturedImage = function(dataUrl) {
   closeSmartMenu();
   if (MODE === "bar") setMode("quick");
@@ -3570,6 +3634,8 @@ window.receiveCapturedImage = function(dataUrl) {
   const resetBtn = document.getElementById("img-crop-reset");
   const hintEl = document.getElementById("img-crop-hint");
   let dragStart = null, cropBox = null;
+  if (cropListeners) cropListeners.abort();
+  cropListeners = new AbortController();
 
   stage.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
@@ -3594,7 +3660,7 @@ window.receiveCapturedImage = function(dataUrl) {
     rectEl.style.width = w + "px";
     rectEl.style.height = h + "px";
     cropBox = (w >= 16 && h >= 16) ? { x, y, w, h, dispW: br.width, dispH: br.height } : null;
-  });
+  }, { signal: cropListeners.signal });
   window.addEventListener("mouseup", () => {
     if (!dragStart) return;
     dragStart = null;
@@ -3604,7 +3670,7 @@ window.receiveCapturedImage = function(dataUrl) {
     } else {
       rectEl.style.display = "none";
     }
-  });
+  }, { signal: cropListeners.signal });
   resetBtn.onclick = () => {
     cropBox = null;
     rectEl.style.display = "none";
@@ -3933,7 +3999,7 @@ document.getElementById("update-btn").onclick = async () => {
         download_url: UPDATE_INFO.download_url,
         asset_name: UPDATE_INFO.asset_name || "BC_Briefing_Setup.exe"
       });
-      showToast("설치 프로그램을 실행했습니다. 안내에 따라 업데이트하세요.");
+      showToast("업데이트를 설치합니다. 1~2분 뒤 자동으로 다시 켜집니다.");
       setTimeout(() => { if (bridge && bridge.quitApp) bridge.quitApp(); }, 1500);
     } catch (e) {
       btn.disabled = false;

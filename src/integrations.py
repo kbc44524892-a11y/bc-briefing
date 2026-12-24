@@ -14,25 +14,28 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 import calendar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import requests
+
+from src import net
 from src.config import (
     DEFAULT_CALENDAR_ID,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_TASKLIST_ID,
-    APP_VERSION,
+    atomic_write_text,
     get_app_data_dir,
     get_effective_version,
     get_credentials_path,
     get_db_path,
+    get_login_info_path,
     get_token_path,
+    keep_corrupt_copy,
 )
 
 GOOGLE_SCOPES = [
@@ -47,27 +50,31 @@ _DB_LOCK = threading.Lock()
 
 
 # ---------- 로컬 DB (notes / history) ----------
+def _norm_newlines(value: Any) -> str:
+    return str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _read_db() -> dict[str, list[dict[str, Any]]]:
     p = get_db_path()
     if not p.exists():
         return {"notes": [], "history": []}
+    # 읽기 실패(잠김 등)는 그대로 오류로 올린다. 빈 값으로 넘기면 다음 저장 때 기존 기록이 지워진다.
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return {"notes": [], "history": []}
-        data.setdefault("notes", [])
-        data.setdefault("history", [])
-        return data
-    except Exception:
+    except ValueError:
+        keep_corrupt_copy(p)
         return {"notes": [], "history": []}
+    if not isinstance(data, dict):
+        keep_corrupt_copy(p)
+        return {"notes": [], "history": []}
+    for key in ("notes", "history"):
+        items = data.get(key)
+        data[key] = [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+    return data
 
 
 def _write_db(data: dict[str, list[dict[str, Any]]]) -> None:
-    """임시 파일에 먼저 쓰고 원자적으로 교체해 저장 중 크래시로 인한 파일 손상을 방지."""
-    p = get_db_path()
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    atomic_write_text(get_db_path(), json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def export_backup_bundle(calendar_id: str = DEFAULT_CALENDAR_ID, tasklist_id: str = DEFAULT_TASKLIST_ID) -> dict[str, Any]:
@@ -97,8 +104,9 @@ def export_backup_bundle(calendar_id: str = DEFAULT_CALENDAR_ID, tasklist_id: st
             "events": ev.get("events", []),
             "tasks": ts.get("tasks", []),
         }
-    except Exception:
-        pass
+    except Exception as e:
+        # 구글 자료를 못 받아도 메모·기록 백업은 진행하되, 빠졌다는 사실을 남긴다.
+        bundle["google_snapshot_error"] = str(e)
     return bundle
 
 
@@ -119,6 +127,9 @@ def format_backup_summary_txt(bundle: dict[str, Any]) -> str:
     notes = bundle.get("notes") or []
     history = bundle.get("history") or []
 
+    if bundle.get("google_snapshot_error"):
+        lines.append("※ 구글에 연결하지 못해 캘린더·할 일은 이 백업에 들어 있지 않습니다.")
+        lines.append("")
     lines.append(f"[1] 구글 캘린더 일정 ({len(events)}건)")
     if events:
         for ev in events:
@@ -175,10 +186,15 @@ def restore_local_backup(payload: dict[str, Any]) -> dict[str, int]:
 
     with _DB_LOCK:
         cur = _read_db()
+        if cur["notes"] or cur["history"]:
+            bdir = get_app_data_dir() / "backups"
+            bdir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(KST).strftime("%Y%m%d-%H%M%S")
+            atomic_write_text(bdir / f"before_restore_{stamp}.json", json.dumps(cur, ensure_ascii=False, indent=2))
         if isinstance(notes, list):
-            cur["notes"] = notes
+            cur["notes"] = [x for x in notes if isinstance(x, dict)]
         if isinstance(history, list):
-            cur["history"] = history[:1500]
+            cur["history"] = [x for x in history if isinstance(x, dict)][:1500]
         _write_db(cur)
         return {"notes": len(cur["notes"]), "history": len(cur["history"])}
 
@@ -226,6 +242,11 @@ def db_delete(collection: str, item_id: str) -> None:
 
 
 # ---------- 메시지 → 일정/할 일 스마트 추출 (Gemini + 개조식 공지 대응 규칙 폴백) ----------
+def _is_month_day(mo: Any, da: Any) -> bool:
+    mo_i, da_i = int(mo), int(da)
+    return 1 <= mo_i <= 12 and 1 <= da_i <= calendar.monthrange(2028, mo_i)[1]
+
+
 def _nearest_md(today: date, mo: int, da: int) -> str | None:
     try:
         cand = date(today.year, mo, da)
@@ -317,7 +338,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
 
     if not dt_iso:
         m = re.search(r"(?:(내년|명년)\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일", clean)
-        if m:
+        if m and _is_month_day(m.group(2), m.group(3)):
             if m.group(1):
                 dt_iso = _safe_date(today.year + 1, int(m.group(2)), int(m.group(3)))
             else:
@@ -326,7 +347,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                 cut(m.group(0))
         else:
             m = re.search(r"(?<!\d)(\d{1,2})\s*[./]\s*(\d{1,2})\.?(?!\d)", clean)
-            if m:
+            if m and _is_month_day(m.group(1), m.group(2)):
                 dt_iso = _nearest_md(today, int(m.group(1)), int(m.group(2)))
                 if dt_iso:
                     cut(m.group(0))
@@ -514,7 +535,7 @@ def _extract_datetime_from_text(text: str, today: date) -> tuple[str | None, str
                                 cut(m.group(0))
 
     # 시간 인식 (오전/오후 H:MM 포함)
-    m = re.search(r"(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
+    m = re.search(r"(오전|오후|아침|낮|저녁|밤)?\s*(\d{1,2})\s*시(?!\s*간(?!담))(?:\s*(\d{1,2})\s*분|\s*(반))?", clean)
     if m:
         h = int(m.group(2))
         mi = 30 if m.group(4) else (int(m.group(3)) if m.group(3) else 0)
@@ -968,13 +989,18 @@ def _normalize_extracted_items(raw_items: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _build_ssl_context():
-    import ssl
-    try:
-        import certifi  # type: ignore
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
+def _call_gemini(model: str, key: str, payload: dict[str, Any], read_timeout: float) -> Any:
+    resp = net.request(
+        "POST",
+        f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent",
+        headers={"x-goog-api-key": key},
+        json=payload,
+        timeout=(net.CONNECT_TIMEOUT, read_timeout),
+    )
+    if resp.status_code != 200:
+        detail = net.error_detail(resp)
+        raise net.ApiError(f"HTTP {resp.status_code}" + (f" · {detail}" if detail else ""), resp.status_code)
+    return _parse_gemini_json_response(resp.json())
 
 
 def _parse_gemini_json_response(data: dict[str, Any]) -> Any:
@@ -990,20 +1016,6 @@ def _parse_gemini_json_response(data: dict[str, Any]) -> Any:
     txt = re.sub(r"^```(?:json)?\s*", "", txt)
     txt = re.sub(r"\s*```$", "", txt).strip()
     return json.loads(txt)
-
-
-def _format_gemini_http_error(e: urllib.error.HTTPError) -> str:
-    detail = ""
-    try:
-        raw = e.read().decode("utf-8", errors="ignore")
-        err_obj = json.loads(raw).get("error") or {}
-        msg = (err_obj.get("message") or "").strip()
-        status = (err_obj.get("status") or "").strip()
-        if msg:
-            detail = f" · {status}: {msg[:90]}" if status else f" · {msg[:90]}"
-    except Exception:
-        pass
-    return f"HTTP {e.code}{detail}"
 
 
 def extract_schedule_items(
@@ -1033,38 +1045,23 @@ def extract_schedule_items(
             '7) 반드시 {"items":[{"title":"","date":null,"time":null,"memo":"","target":"calendar"}]} JSON 형식으로만 응답하세요.\n\n'
             f"[원문]\n{cleaned}"
         )
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model or DEFAULT_GEMINI_MODEL)}:generateContent?key={urllib.parse.quote(key)}"
-        )
         gen_cfg: dict[str, Any] = {
             "temperature": 0.1,
             "responseMimeType": "application/json",
         }
         if "2.5" in (model or DEFAULT_GEMINI_MODEL):
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-        payload = json.dumps(
+        payload = (
             {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": gen_cfg,
             }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25, context=_build_ssl_context()) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            parsed = _parse_gemini_json_response(data)
+            parsed = _call_gemini(model or DEFAULT_GEMINI_MODEL, key, payload, 25)
             items = _normalize_extracted_items(parsed.get("items") if isinstance(parsed, dict) else parsed)
             if items:
                 return {"engine": "gemini", "items": items, "raw": cleaned}
-        except urllib.error.HTTPError as e:
-            warn = f"Gemini API 오류({_format_gemini_http_error(e)}) → 기본 규칙 추출을 사용했습니다."
-            return {"engine": "rule", "items": _extract_rule_based(cleaned, today), "raw": cleaned, "warning": warn}
         except Exception as e:
             warn = f"Gemini 호출 실패({e}) → 기본 규칙 추출을 사용했습니다."
             return {"engine": "rule", "items": _extract_rule_based(cleaned, today), "raw": cleaned, "warning": warn}
@@ -1158,12 +1155,8 @@ def extract_schedule_from_image(
             "5) 날짜가 있으면 target은 'calendar', 없으면 'task'.\n"
             '6) 반드시 {"items":[{"title":"","date":null,"time":null,"memo":"","target":"calendar"}]} JSON 형식으로만 응답하세요.'
         )
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model or DEFAULT_GEMINI_MODEL)}:generateContent?key={urllib.parse.quote(key)}"
-        )
         b64 = base64.b64encode(image_bytes).decode("ascii")
-        payload = json.dumps(
+        payload = (
             {
                 "contents": [
                     {
@@ -1179,22 +1172,12 @@ def extract_schedule_from_image(
                     else {"temperature": 0.1, "responseMimeType": "application/json"}
                 ),
             }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=30, context=_build_ssl_context()) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            parsed = _parse_gemini_json_response(data)
+            parsed = _call_gemini(model or DEFAULT_GEMINI_MODEL, key, payload, 30)
             items = _normalize_extracted_items(parsed.get("items") if isinstance(parsed, dict) else parsed)
             if items:
                 return {"engine": "gemini-vision", "items": items, "raw": "(이미지에서 AI 추출 완료)"}
-        except urllib.error.HTTPError as e:
-            warning = f"Gemini Vision 오류({_format_gemini_http_error(e)}) → Windows 내장 문자 인식을 사용했습니다."
         except Exception as e:
             warning = f"Gemini Vision 호출 실패({e}) → Windows 내장 문자 인식을 사용했습니다."
 
@@ -1324,93 +1307,205 @@ def extract_content_from_file(filename: str, raw_bytes: bytes) -> dict[str, Any]
 
 
 # ---------- Google OAuth 공용 ----------
+_CRED_LOCK = threading.RLock()
+_AUTH_FLOW_LOCK = threading.Lock()
+_DEAD_REFRESH_TOKENS: set[str] = set()
+_AUTH_EXPIRED_MSG = "구글 로그인이 만료되었습니다. ⚙ 설정에서 [구글 계정 연결]을 눌러 다시 로그인해 주세요."
+_AUTH_NEEDED_MSG = "구글 계정 인증(캘린더 + Google Tasks)이 필요합니다. ⚙ 설정에서 [구글 계정 연결]을 눌러 주세요."
+
+
+def _read_token_credentials():
+    """token.json을 읽어 Credentials로 반환. 없거나 손상되었으면 None."""
+    from google.oauth2.credentials import Credentials
+
+    path = get_token_path()
+    if not path.exists():
+        return None
+    try:
+        return Credentials.from_authorized_user_file(str(path), GOOGLE_SCOPES)
+    except Exception:
+        return None
+
+
+def _google_auth_request(url, method="GET", body=None, headers=None, timeout=None, **kwargs):
+    """google-auth의 토큰 갱신 요청도 공용 세션(짧은 연결 대기 + 재시도)으로 보냄."""
+    from google.auth.transport.requests import Request
+
+    return Request(session=net.get_session())(
+        url, method=method, body=body, headers=headers, timeout=net.DEFAULT_TIMEOUT, **kwargs
+    )
+
+
+def _get_access_token(rejected: str = "") -> str:
+    """유효한 액세스 토큰 반환. 동시 요청이 겹쳐도 갱신은 한 번만 수행."""
+    from google.auth.exceptions import RefreshError, TransportError
+
+    with _CRED_LOCK:
+        creds = _read_token_credentials()
+        if creds is None:
+            raise net.AuthRequiredError(_AUTH_NEEDED_MSG)
+        # rejected: 서버가 401로 거절한 토큰. 그 사이 다른 요청이 이미 갱신했다면 새 토큰을 그대로 사용.
+        if creds.valid and creds.token != rejected:
+            return creds.token
+        if not creds.refresh_token or creds.refresh_token in _DEAD_REFRESH_TOKENS:
+            raise net.AuthRequiredError(_AUTH_EXPIRED_MSG)
+        try:
+            creds.refresh(_google_auth_request)
+        except RefreshError as e:
+            if "invalid_grant" in str(e):
+                _DEAD_REFRESH_TOKENS.add(creds.refresh_token)
+                raise net.AuthRequiredError(_AUTH_EXPIRED_MSG) from e
+            raise net.NetworkError("구글 로그인 갱신에 실패했습니다. 잠시 후 다시 시도해 주세요.") from e
+        except TransportError as e:
+            raise net.NetworkError("구글 로그인 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.") from e
+        atomic_write_text(get_token_path(), creds.to_json())
+        return creds.token
+
+
+def _read_login_info() -> dict[str, Any]:
+    try:
+        data = json.loads(get_login_info_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def get_connection_status() -> dict[str, Any]:
     cred_path = get_credentials_path()
-    token_path = get_token_path()
-    has_cred = cred_path.exists()
-    authorized = False
-    needs_scope_upgrade = False
-
-    if token_path.exists():
-        try:
-            from google.oauth2.credentials import Credentials
-
-            creds = Credentials.from_authorized_user_file(str(token_path), GOOGLE_SCOPES)
-            if creds and (creds.valid or creds.refresh_token):
-                if creds.has_scopes(GOOGLE_SCOPES):
-                    authorized = True
-                else:
-                    needs_scope_upgrade = True
-        except Exception:
-            authorized = False
-
+    creds = _read_token_credentials()
+    expired = bool(creds and creds.refresh_token in _DEAD_REFRESH_TOKENS)
+    authorized = bool(creds and not expired and (creds.valid or creds.refresh_token))
     return {
-        "credentials_exists": has_cred,
+        "credentials_exists": cred_path.exists(),
         "google_authorized": authorized,
-        "needs_scope_upgrade": needs_scope_upgrade,
+        "google_expired": expired,
+        "login_expires_at": _read_login_info().get("expires_at") if authorized else None,
+        "needs_scope_upgrade": False,
         "app_data_dir": str(get_app_data_dir()),
         "credentials_path": str(cred_path),
     }
 
 
-def _load_google_credentials(interactive: bool = False):
-    from google.auth.transport.requests import Request
-    from google.oauth2.credentials import Credentials
+def authorize_google_interactive() -> None:
+    """브라우저 로그인. 기존 토큰이 만료·취소된 상태여도 항상 새로 로그인한다."""
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    token_path = get_token_path()
     cred_path = get_credentials_path()
-    creds = None
-
-    if token_path.exists():
+    if not cred_path.exists():
+        raise net.AppError(f"credentials.json 파일이 없습니다. 아래 폴더에 넣어주세요:\n{cred_path.parent}")
+    if not _AUTH_FLOW_LOCK.acquire(blocking=False):
+        raise net.AppError("이미 구글 로그인 창이 열려 있습니다. 브라우저에서 로그인을 마쳐 주세요.")
+    try:
+        flow = InstalledAppFlow.from_client_secrets_file(str(cred_path), GOOGLE_SCOPES)
+        flow.oauth2session.mount("https://", net.RetryAdapter())
         try:
-            creds = Credentials.from_authorized_user_file(str(token_path), GOOGLE_SCOPES)
-            if creds and not creds.has_scopes(GOOGLE_SCOPES):
-                creds = None
-        except Exception:
-            creds = None
+            creds = flow.run_local_server(
+                port=0,
+                timeout_seconds=300,
+                prompt="consent",
+                success_message="구글 계정 연결이 끝났습니다. 이 창을 닫고 위젯으로 돌아가세요.",
+            )
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            raise net.NetworkError("로그인은 되었지만 구글 서버에 연결하지 못했습니다. 다시 눌러 주세요.") from e
+        except Exception as e:
+            name = type(e).__name__
+            if name in ("WSGITimeoutError", "AttributeError"):
+                raise net.AppError("로그인 대기 시간(5분)이 지났습니다. 다시 눌러 주세요.") from e
+            if name == "AccessDeniedError":
+                raise net.AppError("구글 로그인에서 권한 허용이 취소되었습니다.") from e
+            if isinstance(e, Warning):
+                raise net.AppError("캘린더와 할 일 권한을 모두 허용해야 합니다. 다시 눌러 두 항목을 모두 체크해 주세요.") from e
+            raise
+        now = datetime.now(timezone.utc)
+        # 구글 앱이 '테스트' 상태면 로그인 자체의 유효기간(보통 7일)이 응답에 함께 온다.
+        try:
+            ttl = int((flow.oauth2session.token or {}).get("refresh_token_expires_in") or 0)
+        except (TypeError, ValueError):
+            ttl = 0
+        with _CRED_LOCK:
+            atomic_write_text(get_token_path(), creds.to_json())
+            atomic_write_text(
+                get_login_info_path(),
+                json.dumps(
+                    {
+                        "logged_in_at": now.isoformat(),
+                        "expires_at": (now + timedelta(seconds=ttl)).isoformat() if ttl else None,
+                    }
+                ),
+            )
+    finally:
+        _AUTH_FLOW_LOCK.release()
 
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-            token_path.write_text(creds.to_json(), encoding="utf-8")
-        else:
-            if not interactive:
-                raise RuntimeError(
-                    "구글 계정 인증(캘린더 + Google Tasks)이 필요합니다. [연결 설정]에서 구글 계정을 연결해 주세요."
-                )
-            if not cred_path.exists():
-                raise FileNotFoundError(
-                    f"credentials.json 파일이 없습니다. 아래 폴더에 넣어주세요:\n{cred_path.parent}"
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(str(cred_path), GOOGLE_SCOPES)
-            creds = flow.run_local_server(port=0)
-            token_path.write_text(creds.to_json(), encoding="utf-8")
 
-    return creds
+def _google_api(method: str, url: str, params: dict[str, Any] | None = None, body: Any = None) -> dict[str, Any]:
+    """Google REST 직접 호출. 401이면 토큰을 한 번 갱신해 다시 시도."""
+    token = _get_access_token()
+    for attempt in range(2):
+        resp = net.request(
+            method, url, params=params, json=body, headers={"Authorization": f"Bearer {token}"}
+        )
+        if resp.status_code != 401:
+            break
+        if attempt == 0:
+            token = _get_access_token(rejected=token)
+    if resp.status_code == 401:
+        raise net.AuthRequiredError(_AUTH_EXPIRED_MSG)
+    if method == "DELETE" and resp.status_code in (404, 410):
+        return {}  # 이미 지워진 항목(다른 기기에서 삭제 등)
+    if resp.status_code >= 400:
+        detail = net.error_detail(resp)
+        head = {
+            403: "구글이 요청을 거절했습니다(권한 또는 사용량 제한).",
+            404: "항목을 찾을 수 없습니다. 다른 기기에서 삭제되었을 수 있습니다.",
+        }.get(resp.status_code, f"구글 서버 오류(HTTP {resp.status_code})입니다.")
+        raise net.ApiError(head + (f" · {detail}" if detail else ""), resp.status_code)
+    if not resp.content:
+        return {}
+    try:
+        return resp.json()
+    except ValueError as e:
+        raise net.NetworkError("구글 응답을 읽지 못했습니다. 보안 프로그램이나 로그인 페이지가 가로막았을 수 있습니다.") from e
 
 
-def authorize_google_interactive() -> None:
-    _load_google_credentials(interactive=True)
+def _q(value: Any) -> str:
+    return urllib.parse.quote(str(value), safe="")
+
+
+def _with_kst(value: Any) -> str:
+    """시간대 표기가 없는 날짜시각에 한국 시간대를 붙임."""
+    s = str(value or "")
+    if s and not re.search(r"(?:Z|[+\-]\d{2}:?\d{2})$", s):
+        s += "+09:00"
+    return s
 
 
 # ---------- Google Calendar Client ----------
 class GoogleCalendarClient:
+    BASE = "https://www.googleapis.com/calendar/v3/calendars"
+
     def __init__(self, calendar_id: str = DEFAULT_CALENDAR_ID) -> None:
         self.calendar_id = calendar_id or DEFAULT_CALENDAR_ID
 
-    def _service(self):
-        from googleapiclient.discovery import build
+    def _url(self, inp: dict[str, Any], event_id: str | None = None) -> str:
+        url = f"{self.BASE}/{_q(inp.get('calendarId') or self.calendar_id)}/events"
+        return f"{url}/{_q(event_id)}" if event_id is not None else url
 
-        creds = _load_google_credentials(interactive=False)
-        return build("calendar", "v3", credentials=creds, cache_discovery=False)
+    @staticmethod
+    def _time_body(inp: dict[str, Any]) -> dict[str, Any]:
+        if inp.get("allDay"):
+            # patch 시 종일↔시간 전환이 되도록 반대쪽 필드는 비움
+            return {
+                "start": {"date": str(inp.get("startTime", ""))[:10], "dateTime": None},
+                "end": {"date": str(inp.get("endTime", ""))[:10], "dateTime": None},
+            }
+        return {
+            "start": {"dateTime": _with_kst(inp.get("startTime")), "date": None, "timeZone": "Asia/Seoul"},
+            "end": {"dateTime": _with_kst(inp.get("endTime")), "date": None, "timeZone": "Asia/Seoul"},
+        }
 
     def list_events_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        cal_id = inp.get("calendarId") or self.calendar_id
         params: dict[str, Any] = {
-            "calendarId": cal_id,
-            "singleEvents": True,
+            "singleEvents": "true",
             "orderBy": inp.get("orderBy", "startTime"),
             "maxResults": int(inp.get("pageSize", 250)),
         }
@@ -1418,109 +1513,64 @@ class GoogleCalendarClient:
             params["timeMin"] = inp["startTime"]
         if inp.get("endTime"):
             params["timeMax"] = inp["endTime"]
-
-        resp = svc.events().list(**params).execute()
-        return {"events": resp.get("items", [])}
+        events: list[dict[str, Any]] = []
+        for _ in range(20):
+            resp = _google_api("GET", self._url(inp), params=params)
+            events.extend(resp.get("items", []))
+            if not resp.get("nextPageToken"):
+                break
+            params["pageToken"] = resp["nextPageToken"]
+        return {"events": events}
 
     def create_event_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        cal_id = inp.get("calendarId") or self.calendar_id
         body: dict[str, Any] = {
             "summary": inp.get("summary", ""),
             "description": inp.get("description", ""),
+            **{k: {f: v for f, v in d.items() if v is not None} for k, d in self._time_body(inp).items()},
         }
-        if inp.get("allDay"):
-            start_d = str(inp.get("startTime", ""))[:10]
-            end_d = str(inp.get("endTime", ""))[:10]
-            body["start"] = {"date": start_d}
-            body["end"] = {"date": end_d}
-        else:
-            st = str(inp.get("startTime", ""))
-            en = str(inp.get("endTime", ""))
-            if st and "+" not in st and "Z" not in st:
-                st += "+09:00"
-            if en and "+" not in en and "Z" not in en:
-                en += "+09:00"
-            body["start"] = {"dateTime": st, "timeZone": "Asia/Seoul"}
-            body["end"] = {"dateTime": en, "timeZone": "Asia/Seoul"}
-
         rec = inp.get("recurrence")
         if isinstance(rec, list) and rec:
             body["recurrence"] = [str(r) for r in rec if str(r).strip()]
-
         rems = inp.get("overrideReminders")
         if isinstance(rems, list) and rems:
             body["reminders"] = {"useDefault": False, "overrides": rems}
-
-        return svc.events().insert(calendarId=cal_id, body=body).execute()
+        return _google_api("POST", self._url(inp), body=body)
 
     def update_event_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        cal_id = inp.get("calendarId") or self.calendar_id
-        ev_id = inp["eventId"]
-        body: dict[str, Any] = {}
-        if "summary" in inp:
-            body["summary"] = inp["summary"]
-        if "description" in inp:
-            body["description"] = inp["description"]
+        body: dict[str, Any] = {k: inp[k] for k in ("summary", "description") if k in inp}
         if "startTime" in inp and "endTime" in inp:
-            if inp.get("allDay"):
-                body["start"] = {"date": str(inp["startTime"])[:10]}
-                body["end"] = {"date": str(inp["endTime"])[:10]}
-            else:
-                st = str(inp["startTime"])
-                en = str(inp["endTime"])
-                if st and "+" not in st and "Z" not in st:
-                    st += "+09:00"
-                if en and "+" not in en and "Z" not in en:
-                    en += "+09:00"
-                body["start"] = {"dateTime": st, "timeZone": "Asia/Seoul"}
-                body["end"] = {"dateTime": en, "timeZone": "Asia/Seoul"}
-
-        return svc.events().patch(calendarId=cal_id, eventId=ev_id, body=body).execute()
+            body.update(self._time_body(inp))
+        return _google_api("PATCH", self._url(inp, inp["eventId"]), body=body)
 
     def delete_event_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        cal_id = inp.get("calendarId") or self.calendar_id
-        ev_id = inp["eventId"]
-        svc.events().delete(calendarId=cal_id, eventId=ev_id).execute()
-        return {"ok": True, "eventId": ev_id}
+        _google_api("DELETE", self._url(inp, inp["eventId"]))
+        return {"ok": True, "eventId": inp["eventId"]}
 
 
 # ---------- Google Tasks Client ----------
 class GoogleTasksClient:
+    BASE = "https://tasks.googleapis.com/tasks/v1/lists"
+
     def __init__(self, tasklist_id: str = DEFAULT_TASKLIST_ID) -> None:
         self.tasklist_id = tasklist_id or DEFAULT_TASKLIST_ID
 
-    def _service(self):
-        from googleapiclient.discovery import build
-
-        creds = _load_google_credentials(interactive=False)
-        return build("tasks", "v1", credentials=creds, cache_discovery=False)
+    def _url(self, task_id: str | None = None) -> str:
+        url = f"{self.BASE}/{_q(self.tasklist_id)}/tasks"
+        return f"{url}/{_q(task_id)}" if task_id is not None else url
 
     def find_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        out = []
-        page_token: str | None = None
-        for _ in range(10):
-            kwargs: dict[str, Any] = {
-                "tasklist": self.tasklist_id,
-                "showCompleted": False,
-                "showHidden": False,
-                "maxResults": 100,
-            }
-            if page_token:
-                kwargs["pageToken"] = page_token
-            resp = svc.tasks().list(**kwargs).execute()
+        out: list[dict[str, Any]] = []
+        params: dict[str, Any] = {"showCompleted": "false", "showHidden": "false", "maxResults": 100}
+        for _ in range(20):
+            resp = _google_api("GET", self._url(), params=params)
             for t in resp.get("items", []):
                 if t.get("status") == "completed":
                     continue
-                raw_notes = (t.get("notes") or "").replace("\r\n", "\n").replace("\r", "\n")
                 out.append(
                     {
                         "id": str(t.get("id", "")),
                         "content": t.get("title", ""),
-                        "description": raw_notes,
+                        "description": _norm_newlines(t.get("notes")),
                         "priority": "p4",
                         "sectionId": None,
                         "projectId": self.tasklist_id,
@@ -1529,60 +1579,43 @@ class GoogleTasksClient:
                         "checked": False,
                     }
                 )
-            page_token = resp.get("nextPageToken")
-            if not page_token:
+            if not resp.get("nextPageToken"):
                 break
+            params["pageToken"] = resp["nextPageToken"]
         return {"tasks": out}
 
     def add_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
         created = []
         for t in inp.get("tasks", []):
             body: dict[str, Any] = {"title": t.get("content", "")}
             if t.get("description"):
                 body["notes"] = t["description"]
-            res = svc.tasks().insert(tasklist=self.tasklist_id, body=body).execute()
-            created.append(res)
+            created.append(_google_api("POST", self._url(), body=body))
         return {"tasks": created}
 
     def update_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
         updated = []
         for t in inp.get("tasks", []):
-            tid = t["id"]
             body: dict[str, Any] = {}
             if "content" in t:
                 body["title"] = t["content"]
             if "description" in t:
-                body["notes"] = str(t["description"] or "").replace("\r\n", "\n").replace("\r", "\n")
-            res = svc.tasks().patch(tasklist=self.tasklist_id, task=tid, body=body).execute()
-            updated.append(res)
+                body["notes"] = _norm_newlines(t["description"])
+            updated.append(_google_api("PATCH", self._url(t["id"]), body=body))
         return {"tasks": updated}
 
     def complete_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
         for tid in inp.get("ids", []):
-            svc.tasks().patch(
-                tasklist=self.tasklist_id,
-                task=tid,
-                body={"status": "completed"},
-            ).execute()
+            _google_api("PATCH", self._url(tid), body={"status": "completed"})
         return {"ok": True}
 
     def uncomplete_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
         for tid in inp.get("ids", []):
-            svc.tasks().patch(
-                tasklist=self.tasklist_id,
-                task=tid,
-                body={"status": "needsAction", "completed": None},
-            ).execute()
+            _google_api("PATCH", self._url(tid), body={"status": "needsAction", "completed": None})
         return {"ok": True}
 
     def delete_tasks_mcp(self, inp: dict[str, Any]) -> dict[str, Any]:
-        svc = self._service()
-        deleted = []
-        for tid in inp.get("ids", []):
-            svc.tasks().delete(tasklist=self.tasklist_id, task=tid).execute()
-            deleted.append(tid)
-        return {"ok": True, "ids": deleted}
+        ids = list(inp.get("ids", []))
+        for tid in ids:
+            _google_api("DELETE", self._url(tid))
+        return {"ok": True, "ids": ids}

@@ -20,7 +20,7 @@ if not exist "%VENV_PY%" (
     )
 )
 
-"%VENV_PY%" -c "import PySide6, googleapiclient, google_auth_oauthlib" >nul 2>&1
+"%VENV_PY%" -c "import PySide6, requests, google_auth_oauthlib, pypdf" >nul 2>&1
 if errorlevel 1 (
     echo [Work Briefing v2] Installing required packages...
     "%VENV_PY%" -m pip install --upgrade pip >nul 2>&1

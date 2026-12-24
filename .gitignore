@@ -6,3 +6,14 @@ _backup*/
 credentials.json
 token.json
 .env
+login_info.json
+config_v2.json
+briefing_db*.json
+keystore.properties
+*.jks
+google-services.json
+/BC_Briefing.spec
+/build/BC_Briefing/
+/build/bc_icon.ico
+/dist/
+/dist_installer/

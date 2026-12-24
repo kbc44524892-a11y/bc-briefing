@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 APP_NAME = "BC 브리핑"
-APP_VERSION = "2.5.5"
+APP_VERSION = "2.6.0"
 APP_AUTHOR = "김병철"
 GITHUB_REPO = "kbc44524892-a11y/bc-briefing"
 
@@ -16,6 +18,8 @@ APP_DIR_NAME = "업무브리핑"
 DEFAULT_CALENDAR_ID = "primary"
 DEFAULT_TASKLIST_ID = "@default"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+_CONFIG_LOCK = threading.RLock()
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "calendar": {
@@ -61,6 +65,30 @@ def get_app_data_dir() -> Path:
         d = Path.home() / f".{APP_DIR_NAME}"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """임시 파일에 쓴 뒤 교체해, 저장 도중 꺼져도 기존 파일이 깨지지 않게 함."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for i in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            # 백신 등이 파일을 잠깐 잡고 있는 경우
+            if i == 9:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
+
+
+def keep_corrupt_copy(path: Path) -> None:
+    """손상된 파일은 덮어쓰지 않고 이름을 바꿔 보관."""
+    try:
+        os.replace(path, path.with_name(f"{path.stem}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}"))
+    except OSError:
+        pass
 
 
 def get_hotpatch_dir() -> Path:
@@ -132,12 +160,16 @@ def get_token_path() -> Path:
     return get_app_data_dir() / "token.json"
 
 
+def get_login_info_path() -> Path:
+    return get_app_data_dir() / "login_info.json"
+
+
 def get_db_path() -> Path:
     return get_app_data_dir() / "briefing_db.json"
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    out = dict(base)
+    out = {k: _deep_merge(v, {}) if isinstance(v, dict) else v for k, v in base.items()}
     for k, v in override.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = _deep_merge(out[k], v)
@@ -147,29 +179,40 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def load_config() -> dict[str, Any]:
-    path = get_config_path()
-    if not path.exists():
-        v1 = get_app_data_dir() / "config.json"
-        if v1.exists():
-            try:
-                old = json.loads(v1.read_text(encoding="utf-8"))
-                cfg = _deep_merge(DEFAULT_CONFIG, {})
-                cal_id = old.get("calendar", {}).get("calendar_id")
-                if cal_id:
-                    cfg["calendar"]["calendar_id"] = cal_id
-                save_config(cfg)
-                return cfg
-            except Exception:
-                pass
-        save_config(DEFAULT_CONFIG)
-        return _deep_merge(DEFAULT_CONFIG, {})
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+    with _CONFIG_LOCK:
+        path = get_config_path()
+        if not path.exists():
+            cfg = _deep_merge(DEFAULT_CONFIG, {})
+            v1 = get_app_data_dir() / "config.json"
+            if v1.exists():
+                try:
+                    old = json.loads(v1.read_text(encoding="utf-8"))
+                    cal_id = old.get("calendar", {}).get("calendar_id")
+                    if cal_id:
+                        cfg["calendar"]["calendar_id"] = cal_id
+                except Exception:
+                    pass
+            save_config(cfg)
+            return cfg
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            keep_corrupt_copy(path)
+            raw = {}
+        except OSError:
+            raw = {}
         return _deep_merge(DEFAULT_CONFIG, raw if isinstance(raw, dict) else {})
-    except Exception:
-        return _deep_merge(DEFAULT_CONFIG, {})
 
 
 def save_config(cfg: dict[str, Any]) -> None:
-    path = get_config_path()
-    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _CONFIG_LOCK:
+        atomic_write_text(get_config_path(), json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def update_config(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """최신 설정을 다시 읽어 필요한 값만 바꿔 저장(창 위치 저장이 다른 설정을 되돌리지 않도록)."""
+    with _CONFIG_LOCK:
+        cfg = load_config()
+        change(cfg)
+        save_config(cfg)
+        return cfg

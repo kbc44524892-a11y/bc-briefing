@@ -1,6 +1,6 @@
 ; BC 브리핑 Windows 설치 프로그램 스크립트 (Inno Setup 6)
 #define MyAppName "BC 브리핑"
-#define MyAppVersion "2.5.4"
+#define MyAppVersion "2.6.0"
 #define MyAppPublisher "김병철"
 #define MyAppExeName "BC_Briefing.exe"
 
@@ -37,3 +37,5 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: st
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 바로 실행"; Flags: nowait postinstall skipifsilent
+; 자동 업데이트(무음 설치)일 때는 설치가 끝난 뒤 바로 다시 실행
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent

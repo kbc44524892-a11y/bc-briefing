@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 import traceback
 from datetime import date, datetime
@@ -21,11 +23,13 @@ from PySide6.QtCore import (
     QByteArray,
     QFile,
     QIODevice,
+    QLockFile,
     QObject,
     QPoint,
     QTimer,
     QUrl,
     Qt,
+    Signal,
     Slot,
 )
 from PySide6.QtGui import (
@@ -38,8 +42,9 @@ from PySide6.QtGui import (
     QPainter,
     QPixmap,
 )
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
@@ -59,7 +64,7 @@ from src.config import (
     DEFAULT_TASKLIST_ID,
     get_app_data_dir,
     load_config,
-    save_config,
+    update_config,
 )
 from src.integrations import (
     export_backup_bundle,
@@ -319,6 +324,9 @@ class DesktopBridge(QObject):
 
 
 class BriefingWidgetWindow(QWidget):
+    # 작업 스레드에서 화면(JS)을 갱신할 때 사용
+    _run_js = Signal(str)
+
     def __init__(self, url: str) -> None:
         super().__init__(
             None,
@@ -355,7 +363,13 @@ class BriefingWidgetWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.web = QWebEngineView(self)
-        self.web.setPage(_ExternalLinkPage(self.web))
+        # 접어 둔 섹션 같은 화면 상태가 재시작 후에도 유지되도록 저장되는 프로필 사용
+        web_dir = get_app_data_dir() / "webdata"
+        self._profile = QWebEngineProfile("bc_briefing", QApplication.instance())
+        self._profile.setPersistentStoragePath(str(web_dir))
+        self._profile.setCachePath(str(web_dir / "cache"))
+        self._profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+        self.web.setPage(_ExternalLinkPage(self._profile, self.web))
         self.web.page().setBackgroundColor(Qt.GlobalColor.transparent)
         self.web.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.web.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -366,6 +380,8 @@ class BriefingWidgetWindow(QWidget):
         self.channel.registerObject("desktopBridge", self.bridge)
         self.web.page().setWebChannel(self.channel)
         _inject_qwebchannel_script(self.web)
+        self._run_js.connect(lambda js: self.web.page().runJavaScript(js))
+        self._backup_running = False
         self.web.load(QUrl(url))
 
         layout.addWidget(self.web)
@@ -393,16 +409,20 @@ class BriefingWidgetWindow(QWidget):
             str(default_dir / default_name),
             "JSON 백업 파일 (*.json)",
         )
-        if not file_path:
+        if not file_path or self._backup_running:
             return
+        # 구글 자료를 받는 동안 창이 멈추지 않도록 별도 스레드에서 저장
+        self._backup_running = True
+        threading.Thread(target=self._save_backup, args=(Path(file_path),), daemon=True).start()
+
+    def _save_backup(self, p: Path) -> None:
         try:
             cfg = load_config()
             cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
             tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
             bundle = export_backup_bundle(cal_id, tasklist_id)
-            p = Path(file_path)
             if p.suffix.lower() != ".json":
-                p = p.with_suffix(".json")
+                p = p.with_name(p.name + ".json")
             p.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
 
             # 일반 사용자가 메모장으로 바로 열어볼 수 있는 요약 TXT도 나란히 저장
@@ -412,10 +432,14 @@ class BriefingWidgetWindow(QWidget):
             if sys.platform == "win32":
                 os.startfile(str(p.parent))  # type: ignore[attr-defined]
             msg = f"백업 완료: {p.name} (+ 요약.txt)"
-            self.web.page().runJavaScript(f"if (window.showToast) window.showToast({json.dumps(msg)});")
+            if bundle.get("google_snapshot_error"):
+                msg = "메모·기록만 백업했습니다. 구글 일정·할 일은 연결 문제로 빠졌습니다."
+            self._run_js.emit(f"if (window.showToast) window.showToast({json.dumps(msg)});")
         except Exception as e:
             err = f"백업 저장 실패: {e}"
-            self.web.page().runJavaScript(f"if (window.showErr) window.showErr({json.dumps(err)});")
+            self._run_js.emit(f"if (window.showErr) window.showErr({json.dumps(err)});")
+        finally:
+            self._backup_running = False
 
     def restore_backup_dialog(self) -> None:
         default_dir = Path.home() / "Documents"
@@ -734,16 +758,37 @@ class BriefingWidgetWindow(QWidget):
         self._save_pos_timer.start()
 
     def _flush_position(self) -> None:
-        w_cfg = self._config.setdefault("widget", {})
-        w_cfg["x"] = self.x()
-        w_cfg["y"] = self.y()
+        values: dict[str, object] = {"x": self.x(), "y": self.y()}
         if self._h_anchor in ("left", "right"):
-            w_cfg["h_anchor"] = self._h_anchor
+            values["h_anchor"] = self._h_anchor
         if self._custom_width is not None:
-            w_cfg["custom_width"] = self._custom_width
+            values["custom_width"] = self._custom_width
         if self._custom_height is not None:
-            w_cfg["custom_height"] = self._custom_height
-        save_config(self._config)
+            values["custom_height"] = self._custom_height
+        # 창 위치 값만 갱신한다. 시작할 때 읽은 설정을 통째로 쓰면 그 사이 바뀐 설정이 되돌아간다.
+        try:
+            update_config(lambda cfg: cfg.setdefault("widget", {}).update(values))
+        except OSError:
+            pass
+
+
+def _claim_single_instance() -> tuple[QLockFile, str] | None:
+    """이미 켜져 있으면 기존 창을 앞으로 부르고 None 반환."""
+    data_dir = str(get_app_data_dir())
+    name = "bc_briefing_" + hashlib.sha1(data_dir.lower().encode("utf-8")).hexdigest()[:12]
+    lock = QLockFile(str(get_app_data_dir() / "app.lock"))
+    lock.setStaleLockTime(0)
+    if lock.tryLock(300):
+        return lock, name
+    if lock.error() != QLockFile.LockError.LockFailedError:
+        return lock, name  # 잠금 파일을 만들 수 없는 환경이면 실행은 막지 않음
+    sock = QLocalSocket()
+    sock.connectToServer(name)
+    if sock.waitForConnected(1500):
+        sock.write(b"show")
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+    return None
 
 
 def _report_fatal_error(exc: BaseException) -> None:
@@ -771,9 +816,27 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
+    claimed = _claim_single_instance()
+    if claimed is None:
+        return
+    instance_lock, instance_name = claimed
+
     url = ensure_briefing_server()
     win = BriefingWidgetWindow(url)
     win.show()
+
+    def show_existing() -> None:
+        conn = instance_server.nextPendingConnection()
+        if conn is not None:
+            conn.disconnected.connect(conn.deleteLater)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
+    QLocalServer.removeServer(instance_name)
+    instance_server = QLocalServer(app)
+    instance_server.newConnection.connect(show_existing)
+    instance_server.listen(instance_name)
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
     tray.setToolTip("BC 브리핑 · Made by 김병철")
@@ -800,7 +863,15 @@ def main() -> None:
     tray.activated.connect(lambda r: (win.show(), win.raise_()) if r == QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()
 
-    sys.exit(app.exec())
+    code = app.exec()
+    if win._save_pos_timer.isActive():
+        win._save_pos_timer.stop()
+        win._flush_position()
+    # 페이지를 프로필보다 먼저 정리(화면 상태가 저장되도록)
+    win.web.setPage(None)
+    tray.hide()
+    instance_lock.unlock()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

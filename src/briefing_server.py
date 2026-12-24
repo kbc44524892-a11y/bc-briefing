@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from src.net import AppError
 from src.config import (
     APP_AUTHOR,
     APP_NAME,
@@ -26,7 +27,7 @@ from src.config import (
     get_hotpatch_dir,
     has_active_hotpatch,
     load_config,
-    save_config,
+    update_config,
 )
 from src.integrations import (
     GoogleCalendarClient,
@@ -46,8 +47,17 @@ from src.integrations import (
 from src.updater import apply_hotpatch, check_for_update, download_and_launch_installer
 
 BRIEFING_PORT = 18766
+MAX_BODY_BYTES = 40 * 1024 * 1024
 _SERVER_LOCK = threading.Lock()
 _SERVER_INSTANCE: ThreadingHTTPServer | None = None
+
+
+class _LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # 윈도우의 SO_REUSEADDR은 이미 쓰는 포트에도 겹쳐 붙게 하므로 끈다.
+    allow_reuse_address = sys.platform != "win32"
+
+
 def _resolve_ui_path() -> Path:
     if has_active_hotpatch():
         hp = get_hotpatch_dir() / "briefing_ui.html"
@@ -91,10 +101,57 @@ class BriefingHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length <= 0:
             return {}
+        if length > MAX_BODY_BYTES:
+            self.close_connection = True
+            raise AppError("보낸 데이터가 너무 큽니다.")
         raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        data = json.loads(raw) if raw.strip() else {}
+        if not isinstance(data, dict):
+            raise AppError("요청 형식이 올바르지 않습니다.")
+        return data
+
+    def _is_local_request(self) -> bool:
+        """이 위젯 화면에서 온 요청만 허용(다른 웹사이트가 로컬 주소로 보내는 요청 차단)."""
+        port = self.server.server_address[1]
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if (self.headers.get("Host") or "").lower() not in allowed:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.lower() not in {f"http://{h}" for h in allowed}:
+            return False
+        if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+            return False
+        if self.command == "POST":
+            return (self.headers.get("Content-Type") or "").lower().startswith("application/json")
+        return True
+
+    def _dispatch(self, handler) -> None:
+        try:
+            if not self._is_local_request():
+                self.close_connection = True
+                self._send_json({"error": "허용되지 않은 요청입니다."}, code=403)
+                return
+            handler()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True  # 화면이 먼저 닫힌 경우
+        except Exception as e:
+            payload = {
+                "error": str(e) or type(e).__name__,
+                "code": getattr(e, "code", "error") if isinstance(e, AppError) else "error",
+                "retryable": bool(getattr(e, "retryable", False)),
+            }
+            try:
+                self._send_json(payload, code=500)
+            except OSError:
+                self.close_connection = True
 
     def do_GET(self) -> None:
+        self._dispatch(self._handle_get)
+
+    def do_POST(self) -> None:
+        self._dispatch(self._handle_post)
+
+    def _handle_get(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             ui_path = _resolve_ui_path()
@@ -156,168 +213,173 @@ class BriefingHandler(BaseHTTPRequestHandler):
 
         self._send_json({"error": "not found"}, code=404)
 
-    def do_POST(self) -> None:
+    def _handle_post(self) -> None:
         path = urlparse(self.path).path
-        try:
-            body = self._read_json()
-            cfg = load_config()
-            cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
-            tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
+        body = self._read_json()
+        cfg = load_config()
+        cal_id = cfg.get("calendar", {}).get("calendar_id") or DEFAULT_CALENDAR_ID
+        tasklist_id = cfg.get("tasks", {}).get("tasklist_id") or DEFAULT_TASKLIST_ID
 
-            if path == "/api/backup/restore":
-                counts = restore_local_backup(body)
-                self._send_json({"ok": True, "counts": counts, "notes": db_list("notes"), "history": db_list("history")})
-                return
+        if path == "/api/backup/restore":
+            counts = restore_local_backup(body)
+            self._send_json({"ok": True, "counts": counts, "notes": db_list("notes"), "history": db_list("history")})
+            return
 
-            if path == "/api/update/install":
-                if body.get("mode") == "hotpatch" and body.get("patch_url"):
-                    res = apply_hotpatch(
-                        str(body.get("patch_url") or ""),
-                        str(body.get("latest_version") or ""),
-                    )
-                else:
-                    res = download_and_launch_installer(
-                        str(body.get("download_url") or ""),
-                        str(body.get("asset_name") or "BC_Briefing_Setup.exe"),
-                    )
-                self._send_json(res)
-                return
-
-            if path == "/api/extract":
-                text = str(body.get("text") or "")
-                ai_cfg = cfg.get("ai", {})
-                res = extract_schedule_items(
-                    text,
-                    gemini_api_key=ai_cfg.get("gemini_api_key", ""),
-                    model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+        if path == "/api/update/install":
+            if body.get("mode") == "hotpatch" and body.get("patch_url"):
+                res = apply_hotpatch(
+                    str(body.get("patch_url") or ""),
+                    str(body.get("latest_version") or ""),
                 )
-                self._send_json(res)
-                return
+            else:
+                res = download_and_launch_installer(
+                    str(body.get("download_url") or ""),
+                    str(body.get("asset_name") or "BC_Briefing_Setup.exe"),
+                )
+            self._send_json(res)
+            return
 
-            if path == "/api/extract-image":
-                data_url = str(body.get("image_base64") or "")
-                mime = "image/png"
-                if "," in data_url:
-                    hdr, b64_part = data_url.split(",", 1)
-                    if "image/jpeg" in hdr:
-                        mime = "image/jpeg"
-                    elif "image/webp" in hdr:
-                        mime = "image/webp"
-                else:
-                    b64_part = data_url
-                img_bytes = base64.b64decode(b64_part) if b64_part else b""
-                ai_cfg = cfg.get("ai", {})
+        if path == "/api/extract":
+            text = str(body.get("text") or "")
+            ai_cfg = cfg.get("ai", {})
+            res = extract_schedule_items(
+                text,
+                gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+            )
+            self._send_json(res)
+            return
+
+        if path == "/api/extract-image":
+            data_url = str(body.get("image_base64") or "")
+            mime = "image/png"
+            if "," in data_url:
+                hdr, b64_part = data_url.split(",", 1)
+                if "image/jpeg" in hdr:
+                    mime = "image/jpeg"
+                elif "image/webp" in hdr:
+                    mime = "image/webp"
+            else:
+                b64_part = data_url
+            img_bytes = base64.b64decode(b64_part) if b64_part else b""
+            ai_cfg = cfg.get("ai", {})
+            res = extract_schedule_from_image(
+                img_bytes,
+                mime_type=mime,
+                gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
+            )
+            self._send_json(res)
+            return
+
+        if path == "/api/extract-file":
+            fname = str(body.get("filename") or "")
+            b64_data = str(body.get("data_base64") or "")
+            if "," in b64_data:
+                b64_data = b64_data.split(",", 1)[1]
+            raw_bytes = base64.b64decode(b64_data) if b64_data else b""
+            parsed = extract_content_from_file(fname, raw_bytes)
+            ai_cfg = cfg.get("ai", {})
+            if parsed["kind"] == "image":
                 res = extract_schedule_from_image(
-                    img_bytes,
-                    mime_type=mime,
+                    parsed["image_bytes"],
+                    mime_type=parsed.get("mime_type", "image/png"),
                     gemini_api_key=ai_cfg.get("gemini_api_key", ""),
                     model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
                 )
-                self._send_json(res)
-                return
-
-            if path == "/api/extract-file":
-                fname = str(body.get("filename") or "")
-                b64_data = str(body.get("data_base64") or "")
-                if "," in b64_data:
-                    b64_data = b64_data.split(",", 1)[1]
-                raw_bytes = base64.b64decode(b64_data) if b64_data else b""
-                parsed = extract_content_from_file(fname, raw_bytes)
-                ai_cfg = cfg.get("ai", {})
-                if parsed["kind"] == "image":
-                    res = extract_schedule_from_image(
-                        parsed["image_bytes"],
-                        mime_type=parsed.get("mime_type", "image/png"),
-                        gemini_api_key=ai_cfg.get("gemini_api_key", ""),
-                        model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
-                    )
-                else:
-                    res = extract_schedule_items(
-                        parsed.get("text", ""),
-                        gemini_api_key=ai_cfg.get("gemini_api_key", ""),
-                        model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
-                    )
-                res["filename"] = fname
-                self._send_json(res)
-                return
-
-            if path == "/api/tool":
-                server = body.get("server")
-                tool = body.get("tool")
-                inp = body.get("input") or {}
-                gc = GoogleCalendarClient(cal_id)
-                gt = GoogleTasksClient(tasklist_id)
-
-                if server == "Google Calendar":
-                    if tool == "list_events":
-                        self._send_json(gc.list_events_mcp(inp))
-                        return
-                    if tool == "create_event":
-                        self._send_json(gc.create_event_mcp(inp))
-                        return
-                    if tool == "update_event":
-                        self._send_json(gc.update_event_mcp(inp))
-                        return
-                    if tool == "delete_event":
-                        self._send_json(gc.delete_event_mcp(inp))
-                        return
-                elif server in ("Google Tasks", "Todoist"):
-                    if tool == "find-tasks":
-                        self._send_json(gt.find_tasks_mcp(inp))
-                        return
-                    if tool == "add-tasks":
-                        self._send_json(gt.add_tasks_mcp(inp))
-                        return
-                    if tool == "update-tasks":
-                        self._send_json(gt.update_tasks_mcp(inp))
-                        return
-                    if tool == "complete-tasks":
-                        self._send_json(gt.complete_tasks_mcp(inp))
-                        return
-                    if tool == "uncomplete-tasks":
-                        self._send_json(gt.uncomplete_tasks_mcp(inp))
-                        return
-                    if tool == "delete-tasks":
-                        self._send_json(gt.delete_tasks_mcp(inp))
-                        return
-
-                self._send_json({"error": f"지원하지 않는 도구: {server}/{tool}"}, code=400)
-                return
-
-            if path == "/api/notes":
-                txt = (body.get("text") or "").strip()
-                if not txt:
-                    self._send_json({"error": "메모 내용이 비어 있습니다."}, code=400)
-                    return
-                item = db_add(
-                    "notes",
-                    {
-                        "text": txt,
-                        "createdAt": body.get("createdAt", ""),
-                        "status": body.get("status", "open"),
-                    },
+            else:
+                res = extract_schedule_items(
+                    parsed.get("text", ""),
+                    gemini_api_key=ai_cfg.get("gemini_api_key", ""),
+                    model=ai_cfg.get("model") or DEFAULT_GEMINI_MODEL,
                 )
-                self._send_json({"ok": True, "item": item, "notes": db_list("notes")})
-                return
+            res["filename"] = fname
+            self._send_json(res)
+            return
 
-            if path == "/api/notes/update":
-                nid = str(body.get("id", ""))
-                patch = body.get("patch") or {}
-                item = db_update("notes", nid, patch)
-                self._send_json({"ok": True, "item": item, "notes": db_list("notes")})
-                return
+        if path == "/api/tool":
+            server = body.get("server")
+            tool = body.get("tool")
+            inp = body.get("input") or {}
+            gc = GoogleCalendarClient(cal_id)
+            gt = GoogleTasksClient(tasklist_id)
 
-            if path == "/api/notes/remove":
-                db_delete("notes", str(body.get("id", "")))
-                self._send_json({"ok": True, "notes": db_list("notes")})
-                return
+            if server == "Google Calendar":
+                if tool == "list_events":
+                    self._send_json(gc.list_events_mcp(inp))
+                    return
+                if tool == "create_event":
+                    self._send_json(gc.create_event_mcp(inp))
+                    return
+                if tool == "update_event":
+                    self._send_json(gc.update_event_mcp(inp))
+                    return
+                if tool == "delete_event":
+                    self._send_json(gc.delete_event_mcp(inp))
+                    return
+            elif server in ("Google Tasks", "Todoist"):
+                if tool == "find-tasks":
+                    self._send_json(gt.find_tasks_mcp(inp))
+                    return
+                if tool == "add-tasks":
+                    self._send_json(gt.add_tasks_mcp(inp))
+                    return
+                if tool == "update-tasks":
+                    self._send_json(gt.update_tasks_mcp(inp))
+                    return
+                if tool == "complete-tasks":
+                    self._send_json(gt.complete_tasks_mcp(inp))
+                    return
+                if tool == "uncomplete-tasks":
+                    self._send_json(gt.uncomplete_tasks_mcp(inp))
+                    return
+                if tool == "delete-tasks":
+                    self._send_json(gt.delete_tasks_mcp(inp))
+                    return
 
-            if path == "/api/history":
-                item = db_add("history", body)
-                self._send_json({"ok": True, "item": item, "history": db_list("history")})
-                return
+            self._send_json({"error": f"지원하지 않는 도구: {server}/{tool}"}, code=400)
+            return
 
-            if path == "/api/settings":
+        if path == "/api/notes":
+            txt = (body.get("text") or "").strip()
+            if not txt:
+                self._send_json({"error": "메모 내용이 비어 있습니다."}, code=400)
+                return
+            item = db_add(
+                "notes",
+                {
+                    "text": txt,
+                    "createdAt": body.get("createdAt", ""),
+                    "status": body.get("status", "open"),
+                },
+            )
+            self._send_json({"ok": True, "item": item, "notes": db_list("notes")})
+            return
+
+        if path == "/api/notes/update":
+            nid = str(body.get("id", ""))
+            patch = body.get("patch") or {}
+            item = db_update("notes", nid, patch)
+            self._send_json({"ok": True, "item": item, "notes": db_list("notes")})
+            return
+
+        if path == "/api/notes/remove":
+            db_delete("notes", str(body.get("id", "")))
+            self._send_json({"ok": True, "notes": db_list("notes")})
+            return
+
+        if path == "/api/history":
+            item = db_add("history", body)
+            self._send_json({"ok": True, "item": item, "history": db_list("history")})
+            return
+
+        if path == "/api/history/remove":
+            db_delete("history", str(body.get("id", "")))
+            self._send_json({"ok": True, "history": db_list("history")})
+            return
+
+        if path == "/api/settings":
+            def change(cfg: dict[str, Any]) -> None:
                 if "calendar_id" in body:
                     cfg.setdefault("calendar", {})["calendar_id"] = (
                         body.get("calendar_id") or DEFAULT_CALENDAR_ID
@@ -339,33 +401,36 @@ class BriefingHandler(BaseHTTPRequestHandler):
                     cfg.setdefault("widget", {})["onboarding_dismissed"] = bool(body["onboarding_dismissed"])
                 if "github_repo" in body:
                     cfg.setdefault("update", {})["github_repo"] = str(body["github_repo"] or "").strip()
-                save_config(cfg)
-                self._send_json({"ok": True, "status": get_connection_status()})
-                return
 
-            if path == "/api/auth/google":
-                authorize_google_interactive()
-                self._send_json({"ok": True, "status": get_connection_status()})
-                return
+            update_config(change)
+            self._send_json({"ok": True, "status": get_connection_status()})
+            return
 
-            if path == "/api/open-appdata":
-                _open_folder(get_app_data_dir())
-                self._send_json({"ok": True})
-                return
+        if path == "/api/auth/google":
+            authorize_google_interactive()
+            self._send_json({"ok": True, "status": get_connection_status()})
+            return
 
-            self._send_json({"error": "not found"}, code=404)
-        except Exception as e:
-            self._send_json({"error": str(e)}, code=500)
+        if path == "/api/open-appdata":
+            _open_folder(get_app_data_dir())
+            self._send_json({"ok": True})
+            return
+
+        self._send_json({"error": "not found"}, code=404)
 
 
 def ensure_briefing_server() -> str:
     global _SERVER_INSTANCE
     with _SERVER_LOCK:
         if _SERVER_INSTANCE is None:
-            try:
-                _SERVER_INSTANCE = ThreadingHTTPServer(("127.0.0.1", BRIEFING_PORT), BriefingHandler)
-            except OSError:
-                _SERVER_INSTANCE = ThreadingHTTPServer(("127.0.0.1", 0), BriefingHandler)
+            # 포트가 바뀌면 화면에 저장된 상태를 잃으므로 예비 포트도 정해진 순서로 사용
+            for port in (*range(BRIEFING_PORT, BRIEFING_PORT + 10), 0):
+                try:
+                    _SERVER_INSTANCE = _LocalServer(("127.0.0.1", port), BriefingHandler)
+                    break
+                except OSError:
+                    if port == 0:
+                        raise
             t = threading.Thread(target=_SERVER_INSTANCE.serve_forever, daemon=True)
             t.start()
         port = _SERVER_INSTANCE.server_address[1]
