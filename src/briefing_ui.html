@@ -2246,8 +2246,7 @@ function render(){
     };
     const hitEvs = sortDisplayEvents(evs.filter(matchEv));
     const hitTks = sortDisplayTasks(newin.filter(matchTk));
-    const hitDoneTks = doneTks.filter(matchTk);
-    const rows = hitEvs.map(evRow).concat(hitTks.map(taskRow)).concat(hitDoneTks.map(doneTaskRow));
+    const rows = hitEvs.map(evRow).concat(hitTks.map(taskRow));
     const hitHist = HIST.filter(h => { const hay = histHay(h); return words.every(w => hay.includes(w)); });
     let sh = sec("search", "검색 결과 · 일정 / 할 일", rows, false, true);
     if(hitHist.length){
@@ -2257,9 +2256,7 @@ function render(){
           cur = h.date;
           hrows.push('<div class="hday">' + esc((cur||"").replace(/-/g,".")) + (cur ? " (" + DOW[dow(cur)] + ")" : "") + '</div>');
         }
-        hrows.push('<div class="hrow"><span class="ht">' + esc(hhmm(h.at)) + '</span>' +
-          '<span class="tag hk">' + esc(h.kind) + '</span>' +
-          '<span class="hb">' + esc(h.title) + (h.detail ? '<span class="hd">' + esc(h.detail) + '</span>' : "") + '</span></div>');
+        hrows.push(histRowHtml(h));
       }
       sh += sec("search-hist", "검색 결과 · 처리 기록", hrows, false, true);
     }
@@ -2273,12 +2270,10 @@ function render(){
 
   if(MODE === "quick"){
     html += sec("newin","할 일 · Google Tasks", newin.map(taskRow), false, true);
-    if(doneTks.length) html += sec("done-tasks","완료된 할 일 · Google Tasks", doneTks.map(doneTaskRow), true, false);
     html += '<button class="expand-banner" type="button" data-act="expand-full">더 자세히 보기 ⤢ (7일 내 '+near.length+' · 30일 내 '+soon.length+' · 처리 기록)</button>';
   } else {
     html += sec("near","임박 · D-7 이내", near.map(evRow), false, true);
     html += sec("newin","새로 들어온 것 · Google Tasks", newin.map(taskRow), false, true);
-    if(doneTks.length) html += sec("done-tasks","완료된 할 일 · Google Tasks", doneTks.map(doneTaskRow), true, false);
     html += sec("soon","다가옴 · D-8 ~ D-30", soon.map(evRow), true, true);
     html += sec("later","그 이후 · D-31 ~ D-60", later.map(evRow), true, false);
   }
@@ -2363,7 +2358,7 @@ async function doCheck(btn){
     }
     render();
     popBadge();
-    await logHist(willDone ? "완료" : "완료 해제", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일");
+    await logHist(willDone ? "완료" : "완료 해제", it.title, it.kind === "ev" ? "캘린더 일정 " + fmt(it.date) : "Google Tasks 할 일", { itemKind: it.kind, itemId: it.id, eventDate: it.date || "" });
     showToast(willDone ? "완료 처리했습니다." : (it.kind === "task" ? "할 일 목록으로 되돌렸습니다." : "완료를 해제했습니다."));
   }catch(e){
     row.classList.remove("busy");
@@ -2982,9 +2977,13 @@ async function goMove(it, box, w){
 }
 
 /* ---------- 처리 기록 ---------- */
-async function logHist(kind, title, detail){
+async function logHist(kind, title, detail, extra){
   try{
-    const res = await apiPost("/api/history", { at: new Date().toISOString(), date: todayISO(), kind, title: String(title||""), detail: String(detail||"") });
+    const payload = Object.assign(
+      { at: new Date().toISOString(), date: todayISO(), kind, title: String(title||""), detail: String(detail||"") },
+      extra || {}
+    );
+    const res = await apiPost("/api/history", payload);
     HIST = res.history || HIST;
     renderHist();
   }catch(e){}
@@ -2996,6 +2995,87 @@ async function histDelete(hid){
   renderHist();
   showToast("기록을 삭제했습니다.");
   try{ await apiPost("/api/history/remove", { id: hid }); }catch(_){}
+}
+function histRowHtml(h){
+  const canRestore = h.kind === "완료" && Boolean(h.id);
+  const acts = (canRestore ? '<button class="lnk" type="button" data-act="hrestore" data-hid="'+esc(h.id)+'">복원</button>' : '') +
+    (h.id ? '<button class="lnk del" type="button" data-act="hdel" data-hid="'+esc(h.id)+'">삭제</button>' : '');
+  return '<div class="hrow"><span class="ht">' + esc(hhmm(h.at)) + '</span>' +
+    '<span class="tag hk">' + esc(h.kind) + '</span>' +
+    '<span class="hb">' + esc(h.title) + (h.detail ? '<span class="hd">' + esc(h.detail) + '</span>' : "") + '</span>' +
+    (acts ? '<span class="hacts" style="margin-left:auto;display:inline-flex;gap:8px;flex-shrink:0">' + acts + '</span>' : '') + '</div>';
+}
+async function histRestore(hid, btn){
+  const h = HIST.find(x => x.id === hid);
+  if(!h || h.kind !== "완료") return;
+  if(btn && btn.disabled) return;
+  if(btn){ btn.disabled = true; btn.textContent = "복원 중..."; }
+  try{
+    const detailStr = String(h.detail || "");
+    const isEv = h.itemKind === "ev" || (!h.itemKind && detailStr.includes("캘린더"));
+    if(isEv){
+      let targetEv = h.itemId ? EVENTS.find(e => e.id === h.itemId) : null;
+      if(!targetEv){
+        const cands = EVENTS.filter(e => parseEvent(e).title === h.title);
+        targetEv = cands.find(e => {
+          const p = parseEvent(e);
+          return p.state === "done" && (h.eventDate ? p.date === h.eventDate : (!detailStr || detailStr.includes(fmt(p.date))));
+        }) || cands.find(e => parseEvent(e).state === "done") || cands[0] || null;
+      }
+      if(!targetEv){
+        showErr("원래 캘린더 일정을 찾을 수 없습니다. (삭제되었거나 조회 기간 밖의 일정일 수 있습니다.)");
+        return;
+      }
+      const rawSummary = String(targetEv.summary || "");
+      const nextSummary = /^\[[xX]\]/.test(rawSummary)
+        ? rawSummary.replace(/^\[[xX]\]/, "[ ]")
+        : (/^\[\s*\]/.test(rawSummary) ? rawSummary : "[ ] " + rawSummary);
+      await call(GC, "update_event", { calendarId: CAL, eventId: targetEv.id, summary: nextSummary });
+      targetEv.summary = nextSummary;
+      render();
+      popBadge();
+      await logHist("완료 해제", h.title, h.detail || "캘린더 일정 복원", { itemKind: "ev", itemId: targetEv.id, eventDate: h.eventDate || "" });
+      showToast("일정을 미완료 상태로 복원했습니다.");
+    } else {
+      let targetId = h.itemId || "";
+      if(!targetId){
+        const matched = TASKS.find(t => t.checked && (parseTask(t).title === h.title || String(t.content || "").trim() === h.title));
+        if(matched) targetId = matched.id;
+      }
+      let restoredViaUncomplete = false;
+      if(targetId){
+        try{
+          await call(GT, "uncomplete-tasks", { ids: [targetId] });
+          restoredViaUncomplete = true;
+          SYNC_EPOCH++;
+          const rawTk = TASKS.find(t => t.id === targetId);
+          if(rawTk){
+            rawTk.checked = false;
+            rawTk.completedAt = "";
+            removeLocalDoneTask(targetId);
+          } else {
+            removeLocalDoneTask(targetId);
+            await loadTasks();
+          }
+        }catch(_){
+          restoredViaUncomplete = false;
+        }
+      }
+      if(!restoredViaUncomplete){
+        await call(GT, "add-tasks", { tasks: [{ content: h.title }] });
+        SYNC_EPOCH++;
+        await loadTasks();
+      }
+      render();
+      popBadge();
+      await logHist("완료 해제", h.title, "처리 기록에서 할 일로 복원", { itemKind: "task", itemId: targetId || "" });
+      showToast("할 일 목록으로 복원했습니다.");
+    }
+  }catch(e){
+    showErr("복원하지 못했습니다. " + (e.message || String(e)));
+  }finally{
+    if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = "복원"; }
+  }
 }
 function histHay(h){
   const d = h.date || "";
@@ -3017,10 +3097,7 @@ function renderHist(){
       cur = h.date;
       html += '<div class="hday">' + esc((cur||"").replace(/-/g,".")) + (cur ? " (" + DOW[dow(cur)] + ")" : "") + '</div>';
     }
-    html += '<div class="hrow"><span class="ht">' + esc(hhmm(h.at)) + '</span>' +
-      '<span class="tag hk">' + esc(h.kind) + '</span>' +
-      '<span class="hb">' + esc(h.title) + (h.detail ? '<span class="hd">' + esc(h.detail) + '</span>' : "") + '</span>' +
-      (h.id ? '<button class="lnk del" type="button" data-act="hdel" data-hid="'+esc(h.id)+'" style="margin-left:auto;flex-shrink:0">삭제</button>' : '') + '</div>';
+    html += histRowHtml(h);
   }
   if(hit.length > show.length) html += '<button class="btn ghost hmore" type="button" data-act="hmore">이전 기록 더 보기 (' + (hit.length - show.length) + '건 남음)</button>';
   list.innerHTML = html;
@@ -3245,6 +3322,7 @@ document.addEventListener("click", (ev)=>{
   else if(act==="todo") noteToTodo(el.dataset.nid);
   else if(act==="ndel") noteDelete(el.dataset.nid);
   else if(act==="hmore"){ HLIM += HLIM ? 100 : 30; renderHist(); }
+  else if(act==="hrestore"){ histRestore(el.dataset.hid, el); }
   else if(act==="hdel"){ histDelete(el.dataset.hid); }
   else if(act==="expand-full") setMode("full");
 });
