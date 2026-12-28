@@ -1,0 +1,44 @@
+/* 폰에서만 쓰는 모양. PC 화면에는 들어가지 않는다. */
+.phone, .phone body { font-size: 15px; -webkit-text-size-adjust: 100%; }
+.phone .shell { border: 0; border-radius: 0; box-shadow: none; }
+.phone input, .phone textarea, .phone select { font-size: 16px; }
+.phone .quick-box input::placeholder { font-size: 14.5px; }
+/* 창 옮기기·크기·투명도·종료·PC 파일처럼 폰에 없는 것 */
+.phone .grip, .phone .rz, .phone #quit-btn, .phone #collapse-btn, .phone #briefing-toggle, .phone #ai-toggle,
+.phone #opacity-toggle, .phone #opacity-bar, .phone #update-btn, .phone #ai-cfg, .phone #cfg-dir-btn,
+.phone .cfg-field:has(#cfg-gemini-key), .phone *:has(> #cfg-backup-btn), .phone .drop-overlay,
+.phone [data-htab="capture"], .phone [data-htab="ai"], .phone [data-htab="agent"], .phone [data-tip]::after { display: none !important; }
+.phone .topbar { flex-wrap: nowrap; padding: 10px 12px; }
+.phone .tbtn { min-height: 38px; font-size: 13.5px; padding: 6px 11px; }
+.phone .tbtn.icon { min-width: 38px; justify-content: center; font-size: 15px; }
+.phone .btn { min-height: 36px; font-size: 13.5px; }
+.phone .chipbtn { min-height: 32px; font-size: 13px; }
+.phone .lnk { padding: 7px 4px; }
+.phone .quick-box { flex-wrap: wrap; padding: 4px 6px 4px 12px; }
+.phone .quick-box #note-input { flex: 1 1 60%; min-height: 38px; }
+.phone .parse-pill { font-size: 13px; padding: 6px 10px; order: 3; }
+.phone #ph-todo { display: none; order: 4; min-height: 32px; border: 0; }
+.phone .parse-pill.show:not(.todo-mode) ~ #ph-todo { display: inline-flex; }
+.phone .subbar { padding: 8px 12px; }
+.phone .scroll-area { padding: 12px 12px 28px; }
+.phone .toast { white-space: normal; width: max-content; max-width: 88vw; font-size: 13.5px; border-radius: 14px; bottom: 22px; }
+
+/* 홈 화면 위젯에서 뜨는 입력창 */
+.phone.quick .shell { height: auto; border: 1px solid var(--line-strong); border-radius: 16px; }
+.phone.quick .topbar { display: block; padding: 12px !important; }
+.phone.quick .quick-box { background: none; border: 0; padding: 0; gap: 8px; }
+.phone.quick .quick-box #note-input { flex: 1 1 100%; min-height: 48px; padding: 8px 12px; font-size: 17px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.phone.quick .quick-box #note-input:focus { border-color: var(--accent); background: var(--surface); }
+.phone.quick .smart-wrap, .phone.quick .toast { display: none; }
+.phone.quick #ph-cancel { order: 5; margin-left: auto; border: 0; }
+.phone.quick #note-add { order: 6; padding: 6px 18px; }
+.phone.quick .parse-date-picker { left: 0; right: auto; }
+#ph-msg { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+#ph-msg:not(:empty) { padding: 0 14px 12px; }
+
+/* 제목 줄과 항목 단추가 좁은 화면에서 접히지 않게 */
+.phone .sub-title, .phone .sub-date { white-space: nowrap; }
+.phone .sub-title { display: none; }
+.phone .sub-date { font-size: 14px; font-weight: 700; color: var(--fg); }
+.phone .cap-hint, .phone .cfg-panel div:has(> span + * > #cfg-backup-btn), .phone .cfg-panel div:has(> * > #cfg-backup-btn) { display: none; }

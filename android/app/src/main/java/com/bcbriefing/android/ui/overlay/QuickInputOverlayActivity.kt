@@ -2,6 +2,8 @@ package com.bcbriefing.android.ui.overlay
 
 import android.app.DatePickerDialog
 import android.os.Bundle
+import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,12 +46,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.bcbriefing.android.data.auth.AuthTokenResult
 import com.bcbriefing.android.data.auth.GoogleAuthManager
 import com.bcbriefing.android.data.repository.BriefingRepository
 import com.bcbriefing.android.data.repository.QuickAddResult
 import com.bcbriefing.android.domain.parser.KoreanDateParser
+import com.bcbriefing.android.web.PageStore
+import com.bcbriefing.android.web.WebShell
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -62,10 +69,51 @@ import java.time.LocalDate
 class QuickInputOverlayActivity : ComponentActivity() {
 
     private val repository = BriefingRepository()
+    internal lateinit var shell: WebShell
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        shell = WebShell(this, "#quick", readyTimeoutMs = 4_000, onSize = ::resize, onBroken = ::showBuiltIn)
+        val web = shell.create() ?: return showBuiltIn()
 
+        val gap = dp(12)
+        val root = FrameLayout(this)
+        root.setOnClickListener { finish() }
+        root.addView(web, FrameLayout.LayoutParams(-1, dp(120), Gravity.BOTTOM).apply { setMargins(gap, gap, gap, gap) })
+        setContentView(root)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        web.requestFocus()
+        // 바로 입력할 수 있게 보관해 둔 화면을 띄우고, 새 화면은 뒤에서 받아 다음번에 쓴다.
+        shell.load(PageStore.current(this))
+        lifecycleScope.launch { PageStore.refresh(applicationContext) }
+    }
+
+    override fun onDestroy() {
+        shell.destroy()
+        super.onDestroy()
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun resize(cssHeight: Int) {
+        val web = shell.view ?: return
+        web.layoutParams = web.layoutParams.apply { height = dp(cssHeight.coerceIn(80, 360)) }
+        if (!keyboardShown) {
+            keyboardShown = true
+            WindowCompat.getInsetsController(window, web).show(WindowInsetsCompat.Type.ime())
+        }
+    }
+
+    private var keyboardShown = false
+
+    /** 인터넷 화면이 뜨지 않을 때 쓰는, 앱에 들어 있는 입력창. */
+    private fun showBuiltIn() {
+        shell.destroy()
         setContent {
             MaterialTheme {
                 var text by remember { mutableStateOf("") }
