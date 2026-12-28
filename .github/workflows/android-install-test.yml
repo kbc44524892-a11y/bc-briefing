@@ -24,6 +24,6 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash android/scripts/install_test.sh 2>&1 | tee result.txt; grep -q "RESULT" result.txt && exit ${PIPESTATUS[0]}
+          script: bash -c "set -o pipefail; bash android/scripts/install_test.sh 2>&1 | tee result.txt"
       - if: always()
         run: grep RESULT result.txt | while IFS= read -r l; do echo "::notice::$l"; done

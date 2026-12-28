@@ -5,7 +5,7 @@ P=com.bcbriefing.android
 NEW=${NEW:-0.2.0}
 for v in 0.1.2 0.1.5 $NEW; do curl -sfL -o $v.apk $B/android-v$v/bc-briefing-android-v$v.apk || exit 1; done
 fail=0
-try(){ out=$(adb install -r "$2" 2>&1 | tail -1); echo "RESULT|$1|$out"; [[ "$out" == *"$3"* ]] || fail=1; }
+try(){ out=$(adb install -r "$2" 2>&1 | tr "\r\n" "  "); echo "RESULT|$1|$out"; [[ "$out" == *"$3"* ]] || fail=1; }
 try "새로 설치" $NEW.apk Success
 adb shell am start -W -n $P/.MainActivity | grep Status; sleep 6
 adb shell pidof $P >/dev/null && echo "RESULT|앱 실행|켜짐" || { echo "RESULT|앱 실행|꺼짐"; fail=1; }
