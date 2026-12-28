@@ -219,7 +219,7 @@ async function api(path, body){
     case "/api/history/remove": drop("history", body.id); return { ok: true, history: list("history") };
     case "/api/extract": return extract(body.text);
     case "/api/update/check": return { has_update: false };
-    case "/api/ai/status": return { enabled: false, attention: [], targets: [], jobs: [], learned: {} };
+    case "/api/ai/status": return { enabled: false, attention: [], running: [], finished: [], targets: [], jobs: [], learned: {} };
   }
   throw new ApiError("이 기능은 PC에서만 쓸 수 있습니다.");
 }
