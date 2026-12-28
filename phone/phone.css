@@ -6,7 +6,7 @@
 /* 창 옮기기·크기·투명도·종료·PC 파일처럼 폰에 없는 것 */
 .phone .grip, .phone .rz, .phone #quit-btn, .phone #collapse-btn, .phone #briefing-toggle, .phone #ai-toggle,
 .phone #opacity-toggle, .phone #opacity-bar, .phone #update-btn, .phone #ai-cfg, .phone #cfg-dir-btn,
-.phone .cfg-field:has(#cfg-gemini-key), .phone *:has(> #cfg-backup-btn), .phone .drop-overlay,
+.phone .drop-overlay,
 .phone [data-htab="capture"], .phone [data-htab="ai"], .phone [data-htab="agent"], .phone [data-tip]::after { display: none !important; }
 .phone .topbar { flex-wrap: nowrap; padding: 10px 12px; }
 .phone .tbtn { min-height: 38px; font-size: 13.5px; padding: 6px 11px; }
@@ -41,4 +41,4 @@
 .phone .sub-title, .phone .sub-date { white-space: nowrap; }
 .phone .sub-title { display: none; }
 .phone .sub-date { font-size: 14px; font-weight: 700; color: var(--fg); }
-.phone .cap-hint, .phone .cfg-panel div:has(> span + * > #cfg-backup-btn), .phone .cfg-panel div:has(> * > #cfg-backup-btn) { display: none; }
+.phone .cap-hint { display: none; }

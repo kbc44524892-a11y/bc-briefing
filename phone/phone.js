@@ -178,11 +178,12 @@ async function api(path, body){
   switch(path){
     case "/api/meta": {
       const s = settings(), a = await native("auth");
-      if(!a.ok && a.code === "network") throw new ApiError(a.error, "network", true);
+      // 로그인 확인이 안 돼도(인터넷 끊김 등) 폰에 있는 메모는 보여야 한다. 연결한 적이 있으면 일정 불러오기에서 이유가 나온다.
+      if(a.ok) write("linked", Boolean(a.authorized));
       return {
         config: { calendar_id: s.calendar_id, tasklist_id: s.tasklist_id, gemini_api_key: "", opacity_idle: 1,
           onboarding_dismissed: true, app_name: "BC 브리핑", app_version: document.querySelector('meta[name="bc-phone-page"]').content },
-        status: { google_authorized: a.ok && a.authorized, credentials_exists: true },
+        status: { google_authorized: a.ok ? a.authorized : read("linked", false), credentials_exists: true },
         notes: list("notes"), history: list("history")
       };
     }
@@ -243,6 +244,8 @@ document.addEventListener("DOMContentLoaded", () => {
   toTodo.type = "button"; toTodo.id = "ph-todo"; toTodo.className = "tbtn"; toTodo.textContent = "할 일로";
   toTodo.onclick = () => $("parse-pill").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   $("parse-pill").after(toTodo);
+  $("cfg-gemini-key").closest(".cfg-field").style.display = "none";
+  $("cfg-backup-btn").parentElement.parentElement.style.display = "none"; // PC에만 있는 백업
   const input = $("note-input");
   input.placeholder = "예: 내일 오후 3시 회의";
   input.enterKeyHint = "done";
