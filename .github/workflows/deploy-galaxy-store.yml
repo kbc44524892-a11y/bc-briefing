@@ -1,9 +1,6 @@
 name: Release & Deploy to Samsung Galaxy Store
 
 on:
-  push:
-    tags:
-      - "android-v*"
   workflow_dispatch:
     inputs:
       submit_to_store:
