@@ -103,56 +103,9 @@ class ShellTest {
         }
     }
 
-    /** 한글 자판처럼 글자를 조합해 넣는다. 한 글자가 완성될 때까지 조합 중인 글자를 계속 바꿔 보낸다. */
-    private fun ActivityScenario<MainActivity>.typeHangul(): String {
-        var info = ""
-        lateinit var ic: android.view.inputmethod.InputConnection
-        onActivity { a ->
-            val e = android.view.inputmethod.EditorInfo()
-            ic = a.shell.view!!.onCreateInputConnection(e)!!
-            info = "inputType=0x${Integer.toHexString(e.inputType)} ime=0x${Integer.toHexString(e.imeOptions)}"
-        }
-        val handler = ic.handler
-        val send = { f: () -> Unit ->
-            if (handler != null) handler.post(f) else onActivity { f() }
-            Thread.sleep(200)
-        }
-        for (step in listOf("ㅎ", "하", "한")) send { ic.setComposingText(step, 1) }
-        send { ic.commitText("한", 1) }
-        for (step in listOf("ㄱ", "그", "글")) send { ic.setComposingText(step, 1) }
-        send { ic.finishComposingText() }
-        return info
-    }
-
     private val memoRow = "document.getElementById('app').innerHTML=rowHtml({kind:'task',id:'x',title:'시험',desc:''},'<div class=dd>할 일</div>','',true,false);"
     private val ta = "document.querySelector('.memobox textarea')"
     private fun say(t: String) = android.util.Log.i("HANGUL", t)
-
-    @Test
-    fun hangulOrder() {
-        val open = memoRow + "document.querySelector('[data-act=memo]').click();"
-        val top = "document.getElementById('note-input')"
-        val cases = listOf(
-            Triple("위 칸 다음 메모칸", open, true),
-            Triple("위 칸에서 나온 뒤 메모칸", "$top.blur();$open", true),
-            Triple("위 칸 다음 메모칸, 자동기능 끔", "$open;for(const a of ['autocorrect','autocapitalize','autocomplete'])$ta.setAttribute(a,'off');$ta.spellcheck=false;$ta.blur();$ta.focus();", true),
-            Triple("메모칸만", open, false),
-        )
-        for (round in 1..2) for ((name, js, first) in cases) ActivityScenario.launch(MainActivity::class.java).use { s ->
-            until("화면 준비") { s.js({ it.shell }, "document.documentElement.className") == "\"phone\"" }
-            Thread.sleep(2500)
-            s.onActivity { it.shell.view!!.requestFocus() }
-            var a: String? = ""
-            if (first) {
-                s.js({ it.shell }, "$top.focus()"); Thread.sleep(1200)
-                s.typeHangul(); a = s.js({ it.shell }, "$top.value")
-            }
-            s.js({ it.shell }, "$js;window.EV=[];for(const n of ['compositionstart','compositionend','blur','focus'])$ta.addEventListener(n,()=>EV.push(n));0")
-            Thread.sleep(1500)
-            s.typeHangul()
-            say("$round $name = 위 $a 메모 ${s.js({ it.shell }, "$ta.value")} ${s.js({ it.shell }, "EV.join()")}")
-        }
-    }
 
     /** 폰 언어를 한국어로 바꾼 뒤, 화면에 뜬 자판의 글쇠를 실제로 누른다. */
     @Test
@@ -196,9 +149,15 @@ class ShellTest {
                     if (r == null) say("$label 글쇠 없음 $c") else tap(r.centerX(), r.centerY())
                 }
                 Thread.sleep(1000); shot("b_$label")
-                say("$label 결과 ${s.js({ it.shell }, value)}")
+                val got = s.js({ it.shell }, value)
+                say("$label 결과 $got")
+                assertEquals(label, "\"한글\"", got)
             }
             tapOn("[data-act=memo]"); type("memo", "$ta.value")
+            s.onActivity { a ->
+                val e = android.view.inputmethod.EditorInfo().also { a.shell.view!!.onCreateInputConnection(it) }
+                say("메모칸 설정 0x${Integer.toHexString(e.inputType)}")
+            }
             tapOn("#note-input"); type("top", "document.getElementById('note-input').value")
             s.js({ it.shell }, "$ta.value='';0")
             tapOn(".memobox textarea"); type("memo2", "$ta.value")

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        t: [ hangulOrder, hangulRealKeyboard ]
+        t: [ hangulRealKeyboard ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

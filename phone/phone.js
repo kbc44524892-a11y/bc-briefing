@@ -251,6 +251,14 @@ document.addEventListener("DOMContentLoaded", () => {
   input.enterKeyHint = "done";
   $("main-q").placeholder = "일정 · 할 일 · 기록 검색";
 
+  // 메모·제목 고치기 칸도 위 입력칸처럼 자판의 자동 수정·추천을 끈다(한글 조합과 부딪치지 않게).
+  const calm = () => document.querySelectorAll("textarea:not([data-calm])").forEach(t => {
+    t.dataset.calm = "1"; t.spellcheck = false;
+    for(const k of ["autocomplete", "autocorrect", "autocapitalize"]) t.setAttribute(k, "off");
+  });
+  new MutationObserver(calm).observe(document.body, { childList: true, subtree: true });
+  calm();
+
   if(QUICK) startQuick($, input);
   else setMode("quick");
   native("ready");
