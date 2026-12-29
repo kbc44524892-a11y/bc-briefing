@@ -102,4 +102,45 @@ class ShellTest {
             until("다른 주소 차단") { s.js({ it.shell }, "R") == "\"막힘\"" }
         }
     }
+
+    /** 한글 자판처럼 글자를 조합해 넣는다. 한 글자가 완성될 때까지 조합 중인 글자를 계속 바꿔 보낸다. */
+    private fun ActivityScenario<MainActivity>.typeHangul(): String {
+        var info = ""
+        lateinit var ic: android.view.inputmethod.InputConnection
+        onActivity { a ->
+            val e = android.view.inputmethod.EditorInfo()
+            ic = a.shell.view!!.onCreateInputConnection(e)!!
+            info = "inputType=0x${Integer.toHexString(e.inputType)} ime=0x${Integer.toHexString(e.imeOptions)}"
+        }
+        val handler = ic.handler
+        val send = { f: () -> Unit ->
+            if (handler != null) handler.post(f) else onActivity { f() }
+            Thread.sleep(200)
+        }
+        for (step in listOf("ㅎ", "하", "한")) send { ic.setComposingText(step, 1) }
+        send { ic.commitText("한", 1) }
+        for (step in listOf("ㄱ", "그", "글")) send { ic.setComposingText(step, 1) }
+        send { ic.finishComposingText() }
+        return info
+    }
+
+    @Test
+    fun hangulGoesIntoMemoAndTopInput() {
+        ActivityScenario.launch(MainActivity::class.java).use { s ->
+            until("화면 준비") { s.js({ it.shell }, "document.documentElement.className") == "\"phone\"" }
+            Thread.sleep(3000)
+            s.onActivity { it.shell.view!!.requestFocus() }
+            s.js({ it.shell }, "document.getElementById('note-input').focus()")
+            Thread.sleep(1500)
+            val top = s.typeHangul()
+            val a = s.js({ it.shell }, "document.getElementById('note-input').value")
+            s.js({ it.shell }, "document.getElementById('app').innerHTML=rowHtml({kind:'task',id:'x',title:'시험',desc:''},'<div class=dd>할 일</div>','',true,false);document.querySelector('[data-act=memo]').click()")
+            Thread.sleep(1500)
+            val memo = s.typeHangul()
+            val b = s.js({ it.shell }, "document.querySelector('.memobox textarea').value")
+            android.util.Log.i("HANGUL", "위 입력칸 $a $top / 메모칸 $b $memo / ${s.js({ it.shell }, "navigator.userAgent")}")
+            assertEquals("\"한글\"", a)
+            assertEquals("\"한글\"", b)
+        }
+    }
 }

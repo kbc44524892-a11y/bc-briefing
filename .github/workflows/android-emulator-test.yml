@@ -2,7 +2,7 @@ name: Android Emulator Test
 
 on:
   push:
-    branches: [ main, android-shell ]
+    branches: [ main ]
     paths: [ "android/**", ".github/workflows/android-emulator-test.yml" ]
   workflow_dispatch:
 
