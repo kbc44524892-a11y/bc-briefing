@@ -3,10 +3,16 @@ on:
   push:
     branches: [ ime-test ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   hangul:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        t: [ hangulOrder, hangulRealKeyboard ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -25,9 +31,11 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: android
-          script: bash scripts/hangul_test.sh 2>&1 | tee result.txt
+          script: bash scripts/hangul_test.sh ${{ matrix.t }} 2>&1 | tee result.txt
       - if: always()
         run: grep "HAN|" android/result.txt | while IFS= read -r l; do echo "::notice::$l"; done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: hangul, path: "android/shots" }
+      - if: always() && matrix.t == 'hangulRealKeyboard'
+        run: |
+          cp -r android/shots /tmp/shots; git checkout --orphan ime-shots; git rm -rfq --cached .; cp -r /tmp/shots/Download shots_out || mkdir shots_out
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com add -f shots_out
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "시험 화면" && git push -qf origin ime-shots
