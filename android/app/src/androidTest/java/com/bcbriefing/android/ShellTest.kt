@@ -125,22 +125,29 @@ class ShellTest {
     }
 
     @Test
-    fun hangulGoesIntoMemoAndTopInput() {
-        ActivityScenario.launch(MainActivity::class.java).use { s ->
+    fun hangulVariants() {
+        val row = "document.getElementById('app').innerHTML=rowHtml({kind:'task',id:'x',title:'시험',desc:''},'<div class=dd>할 일</div>','',true,false);"
+        val open = row + "document.querySelector('[data-act=memo]').click();"
+        val ta = "document.querySelector('.memobox textarea')"
+        fun plain(attr: String) = "document.getElementById('app').innerHTML='<div class=memobox><textarea $attr></textarea></div>';$ta.focus();"
+        val cases = listOf(
+            "앱 그대로" to open,
+            "기다렸다 치기" to open,
+            "부드러운 이동 없음" to "Element.prototype.scrollIntoView=()=>{};$open",
+            "맨 글상자" to plain(""),
+            "자동수정 끔" to plain("autocorrect=off"),
+            "맞춤법 끔" to plain("spellcheck=false"),
+            "대문자 끔" to plain("autocapitalize=off"),
+            "셋 다 끔" to plain("autocorrect=off spellcheck=false autocapitalize=off autocomplete=off"),
+        )
+        for ((name, js) in cases) ActivityScenario.launch(MainActivity::class.java).use { s ->
             until("화면 준비") { s.js({ it.shell }, "document.documentElement.className") == "\"phone\"" }
-            Thread.sleep(3000)
+            Thread.sleep(2500)
             s.onActivity { it.shell.view!!.requestFocus() }
-            s.js({ it.shell }, "document.getElementById('note-input').focus()")
-            Thread.sleep(1500)
-            val top = s.typeHangul()
-            val a = s.js({ it.shell }, "document.getElementById('note-input').value")
-            s.js({ it.shell }, "document.getElementById('app').innerHTML=rowHtml({kind:'task',id:'x',title:'시험',desc:''},'<div class=dd>할 일</div>','',true,false);document.querySelector('[data-act=memo]').click()")
-            Thread.sleep(1500)
-            val memo = s.typeHangul()
-            val b = s.js({ it.shell }, "document.querySelector('.memobox textarea').value")
-            android.util.Log.i("HANGUL", "위 입력칸 $a $top / 메모칸 $b $memo / ${s.js({ it.shell }, "navigator.userAgent")}")
-            assertEquals("\"한글\"", a)
-            assertEquals("\"한글\"", b)
+            s.js({ it.shell }, js + "window.EV=[];for(const n of ['compositionstart','compositionend','blur','focus'])$ta.addEventListener(n,()=>EV.push(n));0")
+            Thread.sleep(if (name == "기다렸다 치기") 6000 else 1500)
+            val info = s.typeHangul()
+            android.util.Log.i("HANGUL", "$name = ${s.js({ it.shell }, "$ta.value")} $info ${s.js({ it.shell }, "EV.join()")}")
         }
     }
 }

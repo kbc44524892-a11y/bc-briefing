@@ -249,6 +249,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const input = $("note-input");
   input.placeholder = "예: 내일 오후 3시 회의";
   input.enterKeyHint = "done";
+  $("main-q").placeholder = "일정 · 할 일 · 기록 검색";
 
   if(QUICK) startQuick($, input);
   else setMode("quick");

@@ -1178,7 +1178,6 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
 .phone .tbtn.icon { min-width: 38px; justify-content: center; font-size: 15px; }
 .phone .btn { min-height: 36px; font-size: 13.5px; }
 .phone .chipbtn { min-height: 32px; font-size: 13px; }
-.phone .lnk { padding: 7px 4px; }
 .phone .quick-box { flex-wrap: wrap; padding: 4px 6px 4px 12px; }
 .phone .quick-box #note-input { flex: 1 1 60%; min-height: 38px; }
 .phone .parse-pill { font-size: 13px; padding: 6px 10px; order: 3; }
@@ -1207,6 +1206,26 @@ body:not(.mode-bar) .rz-r:hover::after { height: 44px; }
 .phone .sub-title { display: none; }
 .phone .sub-date { font-size: 14px; font-weight: 700; color: var(--fg); }
 .phone .cap-hint { display: none; }
+
+/* 항목 줄: 글자 단추를 D-day 칸 아래부터 놓아 한 줄에 들어가게 하고, 줄 사이를 좁힌다 */
+.phone section { padding: 9px 11px 5px; margin-bottom: 9px; }
+.phone h2 { margin-bottom: 2px; font-size: 14px; }
+.phone .counts { margin-bottom: 10px; gap: 5px; }
+.phone .chip { padding: 5px 8px; }
+.phone .row { gap: 7px; padding: 8px 0 3px; }
+.phone .row:last-child { padding-bottom: 0; }
+.phone .cb { width: 20px; height: 20px; margin-top: 0; position: relative; }
+.phone .cb::before { content: ""; position: absolute; inset: -9px -5px; }
+.phone .star-btn { width: 18px; font-size: 16px; line-height: 20px; padding: 0; }
+.phone .dd { width: 42px; margin-top: 0; line-height: 18px; padding: 0; }
+.phone .title { font-size: 14.5px; line-height: 20px; }
+.phone .meta { margin: 0 0 0 -49px; font-size: 12px; line-height: 18px; gap: 0 11px; }
+.phone .lnk { padding: 5px 0; }
+.phone .mi .mh .lnk { padding: 4px 0; font-size: 11.5px; }
+.phone .memolist:not(:empty) { margin: 3px 0 1px; }
+.phone .memobox { margin: 2px 0 8px -49px; }
+.phone .memobox textarea, .phone .mi textarea { font-size: 16px; line-height: 1.45; min-height: 64px; }
+.phone .note { padding: 9px 11px; gap: 6px; }
 </style>
 <script>
 /* 폰용 연결 코드. PC 화면(src/briefing_ui.html)보다 먼저 실행되어 /api/... 요청을 폰 앱이 대신 처리하게 한다.
@@ -1460,6 +1479,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const input = $("note-input");
   input.placeholder = "예: 내일 오후 3시 회의";
   input.enterKeyHint = "done";
+  $("main-q").placeholder = "일정 · 할 일 · 기록 검색";
 
   if(QUICK) startQuick($, input);
   else setMode("quick");
