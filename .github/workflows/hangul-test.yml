@@ -1,10 +1,6 @@
 name: Hangul Input Test
 on:
-  push:
-    branches: [ ime-test ]
   workflow_dispatch:
-permissions:
-  contents: write
 jobs:
   hangul:
     runs-on: ubuntu-latest
@@ -34,8 +30,6 @@ jobs:
           script: bash scripts/hangul_test.sh ${{ matrix.t }} 2>&1 | tee result.txt
       - if: always()
         run: grep "HAN|" android/result.txt | while IFS= read -r l; do echo "::notice::$l"; done
-      - if: always() && matrix.t == 'hangulRealKeyboard'
-        run: |
-          cp -r android/shots /tmp/shots; git checkout --orphan ime-shots; git rm -rfq --cached .; cp -r /tmp/shots/Download shots_out || mkdir shots_out
-          git -c user.name=bot -c user.email=bot@users.noreply.github.com add -f shots_out
-          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "시험 화면" && git push -qf origin ime-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: hangul, path: "android/shots" }
